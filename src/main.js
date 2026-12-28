@@ -3,31 +3,35 @@ import { Game, DIRS } from "./game/state.js";
 import { generateLevel, LEVEL_COUNT, LEVELS_PER_CITY, CITIES, BASE_SLOTS } from "./game/levels.js";
 import { ANGKOT_TYPES } from "./game/types.js";
 import { createAngkot, createHitProxy, createDirectionArrow } from "./render/angkot.js";
-import { createPassenger } from "./render/people.js";
+import { Crowd, passengerSpec } from "./render/people.js";
 import { buildWorld } from "./render/world.js";
 import { createLayout, MAX_SLOTS } from "./render/layout.js";
 import { Animator, ease, followPath } from "./tween.js";
 import { sfx } from "./audio.js";
 import { loadProgress, saveProgress } from "./progress.js";
 import { setupRenderer, makeLights, applyEnvironment } from "./render/stage.js";
+import { createUI } from "./ui/screens.js";
 
-const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const BOARD_INTERVAL = 0.075;
-const PITCH = THREE.MathUtils.degToRad(61);
+const PITCH = THREE.MathUtils.degToRad(58);
 const YAW = { N: 0, S: Math.PI, E: -Math.PI / 2, W: Math.PI / 2 };
 
 // ---------- renderer & scene ----------
-const canvas = $("scene");
+const canvas = document.getElementById("scene");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+// Resolusi render diturunkan otomatis kalau HP tidak kuat (lihat tunePixelRatio).
+let pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+renderer.setPixelRatio(pixelRatio);
 setupRenderer(renderer);
 applyEnvironment(renderer);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x6fb24a);
 const sun = makeLights(scene);
-const camera = new THREE.PerspectiveCamera(26, 1, 1, 300);
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 300);
+const crowd = new Crowd();
+scene.add(crowd.mesh);
 
 // ---------- state ----------
 const S = {
@@ -54,7 +58,7 @@ const S = {
 sfx.setEnabled(S.progress.sound);
 
 // ---------- kamera ----------
-function fitCamera(cam, bounds, { topPx = 20, bottomPx = 20, sidePx = 0, farHeight = 2.0 } = {}) {
+function fitCamera(cam, bounds, { topPx = 20, bottomPx = 20, sidePx = 12, farHeight = 2.2 } = {}) {
   const w = window.innerWidth;
   const h = window.innerHeight;
   cam.aspect = w / h;
@@ -103,8 +107,7 @@ function fitCamera(cam, bounds, { topPx = 20, bottomPx = 20, sidePx = 0, farHeig
 function fitGameCamera() {
   if (!S.layout) return;
   const playing = S.mode === "play" || S.mode === "pause" || S.mode === "win" || S.mode === "lose";
-  // Atap terminal boleh berada di belakang HUD, seperti di gambar referensi.
-  fitCamera(camera, S.layout.bounds(), { topPx: playing ? 34 : 20, bottomPx: playing ? 10 : 0 });
+  fitCamera(camera, S.layout.bounds(), { topPx: playing ? 92 : 40, bottomPx: playing ? 64 : 40 });
   const b = S.layout.bounds();
   const cx = (b.minX + b.maxX) / 2;
   const cz = (b.minZ + b.maxZ) / 2;
@@ -113,10 +116,12 @@ function fitGameCamera() {
   const ext = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) * 0.72 + 2;
   Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 60 });
   sun.shadow.camera.updateProjectionMatrix();
+  renderer.shadowMap.needsUpdate = true;
 }
 
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
+  ui.resize(window.innerWidth, window.innerHeight, pixelRatio);
   fitGameCamera();
   if (garage.built) garage.fit();
 }
@@ -127,7 +132,7 @@ function clearLevel() {
   S.anim.clear();
   if (S.group) scene.remove(S.group);
   if (S.world) S.world.dispose();
-  $("labels").innerHTML = "";
+  crowd.clear();
   S.lotCars.clear();
   S.passengers.clear();
   S.slotCars = new Array(MAX_SLOTS).fill(null);
@@ -147,7 +152,7 @@ function loadLevel(n, { animateIn = true } = {}) {
   S.group = new THREE.Group();
   scene.add(S.group);
 
-  S.world = buildWorld(S.layout, S.level.city.terminal, n);
+  S.world = buildWorld(S.layout, S.level.city.terminal, n, crowd);
   S.world.setUnlockedSlots(BASE_SLOTS);
   S.group.add(S.world.group);
 
@@ -174,7 +179,6 @@ function loadLevel(n, { animateIn = true } = {}) {
   });
 
   syncQueue(true);
-  updateHud();
   fitGameCamera();
   updateHints();
 }
@@ -188,14 +192,13 @@ function syncQueue(initial = false) {
     let p = S.passengers.get(idx);
     const pos = L.queuePos(k);
     if (!p) {
-      p = createPassenger(g.queue[idx], (idx * 2654435761) >>> 7);
+      p = crowd.add(passengerSpec(g.queue[idx], (idx * 2654435761) >>> 7));
       p.position.set(pos.x, L.sidewalkY, pos.z);
       p.rotation.y = standYaw(pos);
       if (!initial) {
         p.scale.setScalar(0.01);
         S.anim.tween({ duration: 0.25, easing: ease.outBack, update: (t) => p.scale.setScalar(Math.max(0.01, t)) });
       }
-      S.group.add(p);
       S.passengers.set(idx, p);
     }
     p.userData.target = pos;
@@ -233,11 +236,28 @@ const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 canvas.addEventListener("pointerdown", (e) => {
   sfx.unlock();
+  wake();
+  if (ui.layer.pointerDown(e.clientX, e.clientY)) return;
+  if (S.mode === "garage") garage.swipeStart = e.clientX;
   if (S.mode !== "play" || S.paused) return;
   pointer.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
   const hits = raycaster.intersectObjects([...S.lotCars.values()].map((c) => c.hit), false);
   if (hits.length) tapCar(hits[0].object.userData.carId);
+});
+
+canvas.addEventListener("pointerup", (e) => {
+  wake();
+  ui.layer.pointerUp(e.clientX, e.clientY);
+  if (S.mode === "garage" && garage.swipeStart !== null) {
+    const dx = e.clientX - garage.swipeStart;
+    if (Math.abs(dx) > 40) garage.go(dx < 0 ? 1 : -1);
+  }
+  garage.swipeStart = null;
+});
+canvas.addEventListener("pointercancel", () => {
+  ui.layer.cancel();
+  garage.swipeStart = null;
 });
 
 function tapCar(id) {
@@ -246,7 +266,7 @@ function tapCar(id) {
   const res = S.game.tap(id);
   if (res.type === "blocked") return bump(id, res);
   if (res.type === "noSlot") {
-    toast("Jalur ngetem penuh!");
+    ui.toast("Jalur ngetem penuh!");
     sfx.horn();
     return shake(entry.root);
   }
@@ -256,7 +276,7 @@ function tapCar(id) {
   entry.root.remove(entry.hit);
   entry.root.remove(entry.arrow);
   const slotIndex = res.slotIndex;
-  const slot = { root: entry.root, carId: id, type: res.car.type, seats: 0, label: makeSeatLabel(res.car.type) };
+  const slot = { root: entry.root, carId: id, type: res.car.type, seats: 0, label: false };
   S.slotCars[slotIndex] = slot;
   sfx.go();
   entry.root.position.y = 0;
@@ -267,11 +287,11 @@ function tapCar(id) {
       entry.root.rotation.y = 0;
       S.game.markReady(slotIndex);
       squash(entry.root, 0.1);
-      slot.label.classList.remove("hidden");
+      slot.label = true;
     },
   });
   updateHints();
-  $("hint").classList.add("hidden");
+  ui.hideHint();
 }
 
 function bump(id, res) {
@@ -335,7 +355,7 @@ function onBoard(ev) {
   const slot = S.slotCars[ev.slotIndex];
   const to = S.layout.slotPos(ev.slotIndex);
   syncQueue();
-  updateHud();
+  ui.setPassengers(S.game.remainingPassengers());
   if (!p) return;
   p.userData.target = null;
   const from = p.position.clone();
@@ -348,9 +368,8 @@ function onBoard(ev) {
     },
     done: () => {
       S.flying--;
-      S.group.remove(p);
+      crowd.remove(p);
       slot.seats = ev.seats;
-      slot.label.textContent = `${ev.seats}/${S.game.capacity}`;
       sfx.board(ev.seats);
       squash(slot.root, 0.05);
       if (ev.departs) depart(ev.slotIndex, slot);
@@ -360,7 +379,7 @@ function onBoard(ev) {
 
 function depart(slotIndex, slot) {
   sfx.full();
-  slot.label.remove();
+  slot.label = false;
   S.anim.delay(0.18, () => {
     sfx.depart();
     let released = false;
@@ -378,25 +397,26 @@ function depart(slotIndex, slot) {
   });
 }
 
-function makeSeatLabel(type) {
-  const el = document.createElement("div");
-  el.className = "seat-label hidden";
-  el.style.setProperty("--c", "#" + ANGKOT_TYPES[type].body.toString(16).padStart(6, "0"));
-  el.textContent = `0/${S.game.capacity}`;
-  $("labels").appendChild(el);
-  return el;
-}
-
 const projV = new THREE.Vector3();
+const seatList = [];
 function updateLabels() {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  S.slotCars.forEach((slot, i) => {
-    if (!slot || !slot.label.isConnected) return;
-    projV.set(slot.root.position.x, 1.45, slot.root.position.z).project(camera);
-    slot.label.style.left = `${((projV.x + 1) / 2) * w}px`;
-    slot.label.style.top = `${((1 - projV.y) / 2) * h}px`;
-  });
+  seatList.length = 0;
+  if (S.mode === "play") {
+    for (const slot of S.slotCars) {
+      if (!slot?.label) continue;
+      projV.set(slot.root.position.x, 1.35, slot.root.position.z).project(camera);
+      seatList.push({
+        key: slot.carId,
+        x: ((projV.x + 1) / 2) * w,
+        y: ((1 - projV.y) / 2) * h - 13,
+        text: `${slot.seats}/${S.game.capacity}`,
+        color: "#" + ANGKOT_TYPES[slot.type].body.toString(16).padStart(6, "0"),
+      });
+    }
+  }
+  ui.setSeats(seatList);
 }
 
 // ---------- petunjuk (level awal) ----------
@@ -431,11 +451,6 @@ function checkEnd() {
   }
 }
 
-const STAR = '<svg viewBox="0 0 16 16" class="CLS"><polygon points="8,1 10.1,5.6 15,6 11.3,9.3 12.4,14.4 8,11.8 3.6,14.4 4.7,9.3 1,6 5.9,5.6" fill="FILL" stroke="STROKE" stroke-width="1" stroke-linejoin="round"/></svg>';
-function starSvg(on, cls = "") {
-  return STAR.replace("CLS", cls).replace("FILL", on ? "#ffbe0b" : "#e2e2e2").replace("STROKE", on ? "#c98300" : "#bbb");
-}
-
 function showWin() {
   const n = S.levelN;
   const stars = S.usedExtra ? 2 : 3;
@@ -444,86 +459,53 @@ function showWin() {
   p.stars[n] = Math.max(p.stars[n] || 0, stars);
   if (n === LEVEL_COUNT) p.finished = true;
   saveProgress(p);
-  $("win-stars").innerHTML = starSvg(true) + starSvg(true, "mid") + starSvg(stars === 3);
-  $("win-text").textContent = `Level ${n} selesai · ${S.level.queue.length} penumpang terangkut`;
-  $("btn-next").textContent = n < LEVEL_COUNT ? "Level berikutnya" : "Tamat! Kembali ke menu";
   sfx.win();
-  setMode("win");
+  setMode("win", {
+    winStars: stars,
+    winText: `Level ${n} selesai · ${S.level.queue.length} penumpang terangkut`,
+    nextText: n < LEVEL_COUNT ? "Level berikutnya" : "Tamat! Ke menu",
+  });
 }
 
 function showLose() {
   const canExtra = !S.usedExtra && S.game.slots.length < MAX_SLOTS;
-  $("btn-extra-slot").classList.toggle("hidden", !canExtra);
   const left = S.game.cars.size + S.slotCars.filter(Boolean).length;
-  $("lose-text").textContent = `Jalur ngetem penuh · tinggal ${left} angkot lagi`;
   sfx.lose();
-  setMode("lose");
+  setMode("lose", { canExtra, loseText: `Jalur ngetem penuh · tinggal ${left} angkot lagi` });
 }
 
-// ---------- HUD & layar ----------
-function updateHud() {
-  if (!S.game) return;
-  const badge = $("hud-level");
-  badge.textContent = S.level.hard ? `LEVEL ${S.levelN} · SULIT` : `LEVEL ${S.levelN}`;
-  badge.classList.toggle("hard", S.level.hard);
-  $("hud-city").textContent = `${S.level.city.terminal} · ${S.level.city.name}`;
-  $("hud-passengers").querySelector("span").textContent = S.game.remainingPassengers();
+// ---------- layar ----------
+// Nilai yang ditampilkan UI, diambil dari keadaan game saat ini.
+function uiValues() {
+  const n = S.progress.unlocked;
+  return {
+    level: S.levelN,
+    hard: S.level?.hard,
+    city: S.level ? `${S.level.city.terminal} · ${S.level.city.name}` : "",
+    passengers: S.game?.remainingPassengers() ?? 0,
+    hint: S.levelN <= 2 && S.game?.moves === 0,
+    unlocked: n,
+    stars: S.progress.stars,
+    sound: S.progress.sound,
+    playSub: `Level ${n} · ${CITIES[Math.floor((n - 1) / LEVELS_PER_CITY)].name}`,
+    garage: garage.index,
+  };
 }
 
-let toastTimer = null;
-function toast(text) {
-  const el = $("toast");
-  el.textContent = text;
-  el.classList.remove("hidden");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add("hidden"), 1300);
-}
-
-const SCREENS = ["menu", "levels", "garage", "pause", "win", "lose"];
-function setMode(mode) {
+function setMode(mode, extra) {
   S.mode = mode;
   S.paused = mode === "pause";
-  for (const s of SCREENS) $(`screen-${s}`).classList.toggle("hidden", s !== mode);
-  const inGame = mode === "play" || mode === "pause" || mode === "win" || mode === "lose";
-  $("hud").classList.toggle("hidden", !inGame);
-  $("labels").classList.toggle("hidden", !inGame);
-  $("hint").classList.toggle("hidden", !(mode === "play" && S.levelN <= 2 && S.game && S.game.moves === 0));
   if (mode === "garage") garage.show();
   else garage.hide();
-  if (mode === "menu") refreshMenu();
-  if (mode === "levels") buildLevelGrid();
   fitGameCamera();
+  ui.show(mode, { ...uiValues(), ...extra });
+  renderer.shadowMap.needsUpdate = true;
+  wake();
 }
 
 function startLevel(n) {
   loadLevel(n);
   setMode("play");
-}
-
-function refreshMenu() {
-  const n = S.progress.unlocked;
-  $("play-sub").textContent = `Level ${n} · ${CITIES[Math.floor((n - 1) / LEVELS_PER_CITY)].name}`;
-  $("btn-sound").textContent = `Suara: ${S.progress.sound ? "Nyala" : "Mati"}`;
-}
-
-function buildLevelGrid() {
-  const grid = $("level-grid");
-  grid.innerHTML = "";
-  for (let n = 1; n <= LEVEL_COUNT; n++) {
-    const b = document.createElement("button");
-    const locked = n > S.progress.unlocked;
-    const hard = n >= 10 && n % 5 === 0;
-    b.className = `level-cell${locked ? " locked" : ""}${hard && !locked ? " hard" : ""}${(n - 1) % LEVELS_PER_CITY === 0 ? " city" : ""}`;
-    if ((n - 1) % LEVELS_PER_CITY === 0) b.dataset.city = CITIES[(n - 1) / LEVELS_PER_CITY].name;
-    const stars = S.progress.stars[n] || 0;
-    b.innerHTML = `${n}<span class="s">${locked ? "" : "★".repeat(stars)}</span>`;
-    b.disabled = locked;
-    b.addEventListener("click", () => {
-      sfx.click();
-      startLevel(n);
-    });
-    grid.appendChild(b);
-  }
 }
 
 // ---------- garasi (showroom satu angkot) ----------
@@ -534,7 +516,7 @@ const garage = (() => {
   const gCam = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
   const SPACING = 4;
   const cars = [];
-  const api = { built: false, scene: gScene, camera: gCam, active: false, index: 0 };
+  const api = { built: false, scene: gScene, camera: gCam, active: false, index: 0, swipeStart: null };
   let camX = 0;
 
   function build() {
@@ -560,21 +542,13 @@ const garage = (() => {
     });
     gSun.position.set(-4, 10, 6);
     Object.assign(gSun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 40 });
-    const dots = $("garage-dots");
-    dots.innerHTML = ANGKOT_TYPES.map((t) => `<i style="--c:#${t.body.toString(16).padStart(6, "0")}"></i>`).join("");
     api.built = true;
-  }
-
-  function render() {
-    const t = ANGKOT_TYPES[api.index];
-    $("garage-name").innerHTML = `${t.name}<small>${t.origin} · kode ${t.code}</small>`;
-    $("garage-trait").textContent = t.trait;
-    [...$("garage-dots").children].forEach((d, i) => d.classList.toggle("on", i === api.index));
   }
 
   api.go = (delta) => {
     api.index = (api.index + delta + ANGKOT_TYPES.length) % ANGKOT_TYPES.length;
-    render();
+    ui.setGarage(api.index);
+    wake();
   };
   api.fit = () => {
     gCam.aspect = window.innerWidth / window.innerHeight;
@@ -589,7 +563,6 @@ const garage = (() => {
     api.active = true;
     camX = api.index * SPACING;
     api.fit();
-    render();
   };
   api.hide = () => (api.active = false);
   api.update = (dt) => {
@@ -601,86 +574,102 @@ const garage = (() => {
     cars[api.index].rotation.y += dt * 0.6;
   };
 
-  // geser kiri/kanan untuk ganti angkot
-  let sx = null;
-  canvas.addEventListener("pointerdown", (e) => api.active && (sx = e.clientX));
-  canvas.addEventListener("pointerup", (e) => {
-    if (!api.active || sx === null) return;
-    const dx = e.clientX - sx;
-    if (Math.abs(dx) > 40) api.go(dx < 0 ? 1 : -1);
-    sx = null;
-  });
   return api;
 })();
 
-// ---------- tombol ----------
-function on(id, fn) {
-  $(id).addEventListener("click", () => {
-    sfx.unlock();
-    sfx.click();
-    fn();
-  });
+// ---------- UI ----------
+function backToMenu() {
+  if (S.levelN !== S.progress.unlocked || S.game?.moves) loadLevel(S.progress.unlocked, { animateIn: false });
+  setMode("menu");
 }
-on("btn-play", () => startLevel(S.progress.unlocked));
-on("btn-levels", () => setMode("levels"));
-on("btn-garage", () => setMode("garage"));
-on("garage-prev", () => garage.go(-1));
-on("garage-next", () => garage.go(1));
-on("btn-sound", () => {
-  S.progress.sound = !S.progress.sound;
-  sfx.setEnabled(S.progress.sound);
-  saveProgress(S.progress);
-  refreshMenu();
-});
-document.querySelectorAll("[data-back]").forEach((b) =>
-  b.addEventListener("click", () => {
-    sfx.click();
-    if (S.levelN !== S.progress.unlocked || S.game?.moves) loadLevel(S.progress.unlocked, { animateIn: false });
-    setMode("menu");
+
+// Semua tombol berbunyi "klik" sebelum menjalankan aksinya.
+const withClick = (actions) =>
+  Object.fromEntries(Object.entries(actions).map(([key, fn]) => [key, (...args) => (sfx.click(), fn(...args))]));
+
+const ui = createUI(
+  withClick({
+    play: () => startLevel(S.progress.unlocked),
+    levels: () => setMode("levels"),
+    garage: () => setMode("garage"),
+    garageGo: (d) => garage.go(d),
+    toggleSound: () => {
+      S.progress.sound = !S.progress.sound;
+      sfx.setEnabled(S.progress.sound);
+      saveProgress(S.progress);
+      setMode(S.mode);
+    },
+    back: backToMenu,
+    home: () => {
+      loadLevel(S.progress.unlocked, { animateIn: false });
+      setMode("menu");
+    },
+    pause: () => setMode("pause"),
+    resume: () => setMode("play"),
+    restart: () => startLevel(S.levelN),
+    startLevel: (n) => startLevel(n),
+    next: () => {
+      if (S.levelN < LEVEL_COUNT) return startLevel(S.levelN + 1);
+      loadLevel(S.progress.unlocked, { animateIn: false });
+      setMode("menu");
+    },
+    extraSlot: () => {
+      S.usedExtra = true;
+      const n = S.game.addSlot() + 1;
+      S.world.setUnlockedSlots(n);
+      S.endShown = false;
+      setMode("play");
+    },
   }),
 );
-on("btn-pause", () => setMode("pause"));
-on("btn-resume", () => setMode("play"));
-on("btn-restart", () => startLevel(S.levelN));
-on("btn-pause-levels", () => setMode("levels"));
-on("btn-pause-menu", () => {
-  loadLevel(S.progress.unlocked, { animateIn: false });
-  setMode("menu");
-});
-on("btn-next", () => {
-  if (S.levelN < LEVEL_COUNT) startLevel(S.levelN + 1);
-  else {
-    loadLevel(S.progress.unlocked, { animateIn: false });
-    setMode("menu");
-  }
-});
-on("btn-win-levels", () => setMode("levels"));
-on("btn-retry", () => startLevel(S.levelN));
-on("btn-extra-slot", () => {
-  S.usedExtra = true;
-  const n = S.game.addSlot() + 1;
-  S.world.setUnlockedSlots(n);
-  S.endShown = false;
-  setMode("play");
-});
 
 // ---------- loop ----------
+// Saat tidak ada yang bergerak cepat, render cukup 30 fps (hemat baterai).
 let last = performance.now();
+let awakeUntil = 0;
+let skip = false;
+const samples = { time: 0, frames: 0 };
+
+function wake(seconds = 0.6) {
+  awakeUntil = Math.max(awakeUntil, performance.now() + seconds * 1000);
+}
+
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
-  last = now;
-  tickOnce(dt);
   requestAnimationFrame(frame);
+  const idle = now > awakeUntil && !S.anim.items.length && !S.flying && !garage.active;
+  skip = idle && !skip;
+  if (skip) return;
+  const elapsed = (now - last) / 1000;
+  last = now;
+  tickOnce(Math.min(0.05, elapsed));
+  if (!idle) tunePixelRatio(elapsed);
+}
+
+// Turunkan resolusi kalau rata-rata di bawah ~45 fps saat sedang bergerak.
+function tunePixelRatio(elapsed) {
+  if (elapsed > 0.2) return; // tab baru aktif lagi
+  samples.time += elapsed;
+  if (++samples.frames < 90) return;
+  const average = samples.time / samples.frames;
+  samples.time = samples.frames = 0;
+  if (average > 0.022 && pixelRatio > 1) {
+    pixelRatio = Math.max(1, pixelRatio - 0.25);
+    renderer.setPixelRatio(pixelRatio); // UI tidak perlu dibangun ulang
+  }
 }
 
 function tickOnce(dt, render = true) {
   S.time += dt;
+  ui.update(dt);
   if (garage.active) {
     garage.update(dt);
+    renderer.shadowMap.needsUpdate = true;
     if (render) renderer.render(garage.scene, garage.camera);
   } else {
     S.world?.update(dt, S.time);
     if (!S.paused) {
+      // bayangan hanya dihitung ulang saat ada angkot yang bergerak
+      if (S.anim.items.length) renderer.shadowMap.needsUpdate = true;
       S.anim.tick(dt);
       if (S.mode === "play" || S.mode === "win" || S.mode === "lose") updateBoarding(dt);
       updatePassengers(dt);
@@ -689,19 +678,25 @@ function tickOnce(dt, render = true) {
       ringMat.opacity = pulse;
     }
     updateLabels();
-    if (render) renderer.render(scene, camera);
+    if (render) {
+      crowd.sync();
+      renderer.render(scene, camera);
+    }
   }
+  if (render) ui.layer.render(renderer);
 }
 
 // ---------- mulai ----------
 // Papan nama digambar ke canvas memakai font UI, jadi tunggu font siap dulu
 // (maksimal 1,5 detik supaya game tetap jalan kalau font gagal dimuat).
-await Promise.race([document.fonts.load('800 32px "Baloo 2"').catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+const fontReady = document.fonts.load('800 32px "Baloo 2"').catch(() => {});
+await Promise.race([fontReady, new Promise((r) => setTimeout(r, 1500))]);
 const startN = Math.min(LEVEL_COUNT, Math.max(1, parseInt(params.get("level") || "0", 10) || S.progress.unlocked));
 resize();
 loadLevel(startN, { animateIn: params.has("level") });
 setMode(params.has("level") ? "play" : params.get("screen") === "garage" ? "garage" : "menu");
 requestAnimationFrame(frame);
+fontReady.then(() => resize()); // gambar ulang UI kalau font telat datang
 
 // Hook untuk pengujian otomatis (?debug=1)
 if (params.has("debug")) {
@@ -709,6 +704,7 @@ if (params.has("debug")) {
     S,
     renderer,
     camera,
+    ui,
     tapCar,
     loadLevel,
     startLevel,

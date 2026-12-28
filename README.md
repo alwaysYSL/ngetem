@@ -10,7 +10,11 @@ Konsep lengkap ada di [KONSEP.md](KONSEP.md).
 - Semua model 3D dan tekstur dibuat lewat kode (`src/render/`), tanpa file aset.
   Tiap model digabung per material (doff, cat mengilap, kaca, lampu) supaya
   ringan di HP.
-- Font UI: Baloo 2 (lisensi OFL), disalin ke `vendor/fonts/`.
+- Seluruh UI (menu, HUD, tombol, popup) digambar di canvas WebGL (`src/ui/`),
+  tanpa elemen HTML. Font: Baloo 2 (lisensi OFL), disalin ke `vendor/fonts/`.
+- Performa: tiap angkot satu draw call, semua orang satu `BatchedMesh`, peta
+  bayangan hanya dihitung ulang saat angkot bergerak, 30 fps saat diam, dan
+  resolusi turun otomatis di HP yang lambat.
 - Rencana rilis Android: dibungkus dengan Capacitor, iklan lewat plugin AdMob.
 
 ## Menjalankan
@@ -64,7 +68,9 @@ npm test
 ## Struktur
 
 ```
-index.html, css/        UI (HUD, menu, layar menang/kalah, garasi)
+index.html, css/        halaman berisi satu canvas
+src/ui/                 UI game: lapisan sprite (layer.js), gambar (art.js),
+                        isi tiap layar (screens.js)
 src/main.js             pengendali game: scene, input, animasi, alur layar
 src/game/               logika murni (tanpa grafik), bisa diuji di Node
   state.js              aturan: angkot keluar, slot, boarding, menang/kalah

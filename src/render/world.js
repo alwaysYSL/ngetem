@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { PartBuilder, meshFromParts } from "./kit.js";
 import { MAX_SLOTS, SLOT_SPACING } from "./layout.js";
 import { textTexture, groundTextures } from "./textures.js";
-import { createNpc } from "./people.js";
+import { npcSpec } from "./people.js";
 import { createRng } from "../game/rng.js";
 import * as P from "./props.js";
 
@@ -222,7 +222,7 @@ function addTerminal(b, L, X, rng) {
 
 // ---------- dunia ----------
 
-export function buildWorld(layout, terminalName, seed = 1) {
+export function buildWorld(layout, terminalName, seed, crowd) {
   const L = layout;
   const rng = createRng(seed * 7919 + 13);
   const group = new THREE.Group();
@@ -476,10 +476,9 @@ export function buildWorld(layout, terminalName, seed = 1) {
   // ----- orang-orang (pedagang diam, pejalan kaki bolak-balik) -----
   const npcs = [];
   const stand = (x, z, rotY, s = rng.int(0, 400)) => {
-    const p = createNpc(s);
+    const p = crowd.add(npcSpec(s));
     p.position.set(x, PY, z);
     p.rotation.y = rotY;
-    group.add(p);
     return p;
   };
   const walk = (x0, z0, x1, z1, speed = 0.55) => {
