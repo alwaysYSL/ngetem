@@ -1,0 +1,80 @@
+# Ngetem: Puzzle Angkot
+
+Prototipe game puzzle 3D low poly tentang angkot yang ngetem di terminal.
+Konsep lengkap ada di [KONSEP.md](KONSEP.md).
+
+## Teknologi
+
+- **Three.js** (WebGL), JavaScript murni tanpa bundler. Library disalin ke
+  `vendor/` supaya game bisa langsung dijalankan sebagai file statis.
+- Semua model 3D dibuat lewat kode (`src/render/`), tanpa file aset. Tiap model
+  digabung jadi 1–2 mesh supaya ringan di HP.
+- Rencana rilis Android: dibungkus dengan Capacitor, iklan lewat plugin AdMob.
+
+## Menjalankan
+
+Game harus dibuka lewat server HTTP (bukan `file://`) karena memakai ES module.
+
+```bash
+npm install        # sekali saja, untuk tes dan menyalin three.js
+npx serve .        # atau: python3 -m http.server 8080
+```
+
+Lalu buka `http://localhost:8080` (atau alamat dari `serve`). Di GitHub Pages,
+cukup aktifkan Pages untuk branch utama; tidak ada langkah build.
+
+Parameter URL untuk pengembangan:
+
+| Parameter | Fungsi |
+|---|---|
+| `?level=12` | Langsung masuk ke level 12 |
+| `?screen=garage` | Buka garasi |
+| `?debug=1` | Aktifkan `window.__ngetem` untuk pengujian otomatis |
+
+`dev/preview-angkot.html` menampilkan keenam angkot sekaligus
+(`?view=34`, `?view=top`, `?view=back`).
+
+## Tes
+
+```bash
+npm test
+```
+
+Tes memeriksa bahwa ke-30 level valid, bisa diselesaikan dengan 5 jalur,
+deterministik, dan kesulitannya naik.
+
+## Menyetel kesulitan level
+
+Level dibuat oleh generator (`src/game/levels.js`) dari seed. Seed tiap level
+dipilih oleh `scripts/tune-levels.mjs`: skrip ini mencoba 16 seed per level,
+memainkan masing-masing 60 kali dengan pemain simulasi, lalu memilih seed yang
+peluang menangnya paling dekat dengan target. Hasilnya disimpan di
+`src/game/level-seeds.js`.
+
+Jalankan ulang setelah mengubah aturan atau parameter level:
+
+```bash
+node scripts/tune-levels.mjs
+npm test
+```
+
+## Struktur
+
+```
+index.html, css/        UI (HUD, menu, layar menang/kalah, garasi)
+src/main.js             pengendali game: scene, input, animasi, alur layar
+src/game/               logika murni (tanpa grafik), bisa diuji di Node
+  state.js              aturan: angkot keluar, slot, boarding, menang/kalah
+  levels.js             generator level + parameter kesulitan
+  solver.js             pemain simulasi untuk tes dan penyetelan
+  types.js              katalog 6 jenis angkot
+src/render/             model 3D dan dunia
+  angkot.js             model 6 angkot
+  people.js             model penumpang
+  world.js              parkiran, jalan, terminal, dekorasi
+  layout.js             koordinat dan rute
+tests/                  tes logika (node --test)
+scripts/                penyetel level, penyalin three.js
+dev/                    halaman pratinjau model
+docs/mockup-2d-v0/      mockup 2D awal (nama lama "Angkot Jam")
+```
