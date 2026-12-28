@@ -1,79 +1,107 @@
-// Penumpang low poly. Warna baju = warna angkot tujuan.
-// Variasi karakter: bapak, ibu berjilbab, anak muda bertopi, pelajar
-// beransel, ibu belanja. Variasi hanya memakai warna netral supaya tidak
-// tertukar dengan warna angkot.
+// Orang bergaya chibi: kepala besar, badan pendek membulat.
+// Penumpang: warna baju = warna angkot tujuan. Variasi karakter (bapak
+// berpeci, ibu berjilbab, anak muda bertopi, pelajar beransel, ibu belanja,
+// petani bercaping, mbak berambut panjang) hanya memakai warna netral supaya
+// tidak tertukar dengan warna angkot.
+// NPC (pedagang, pejalan kaki): memakai baju berwarna pucat.
 import * as THREE from "three";
-import { PartBuilder, meshFromParts } from "./kit.js";
+import { PartBuilder, meshFromParts, shade } from "./kit.js";
 import { ANGKOT_TYPES } from "../game/types.js";
 
-const SKINS = [0xf1c27d, 0xd9a066, 0xb07a4f];
-const PANTS = [0x2d3446, 0x3b3b3b, 0x6b5b4b];
-const HIJAB = [0xf2ece0, 0x2b2b2b, 0xc9a27e];
-const HAIR = 0x1c1714;
-export const VARIANT_COUNT = 5;
+const SKINS = [0xf3c99a, 0xe0a877, 0xc48a5a];
+const PANTS = [0x2d3446, 0x3d3d44, 0x6b5b4b, 0x4a5a70];
+const HIJAB = [0xf4eee2, 0x2b2b30, 0xd3b08c];
+const HAIRS = [0x1c1714, 0x2a1d16, 0x1c1714, 0x8f8f92];
+const HATS = [0xf6f3ea, 0x2b2b30, 0xe9dcc0];
+const NPC_SHIRTS = [0xf2efe6, 0xa9c0d1, 0xdcc09a, 0x8795a3, 0xeacdc6, 0x9db59e, 0xcfc9ba, 0x66758a];
+export const VARIANT_COUNT = 7;
 
 const cache = new Map();
 
-function darker(hex, k = 0.75) {
-  return new THREE.Color(hex).multiplyScalar(k).getHex();
-}
-
-function buildParts(typeIndex, variant, seed) {
-  const key = `${typeIndex}:${variant}:${seed % 9}`;
+function buildParts(shirt, variant, seed) {
+  const key = `${shirt}:${variant}:${seed % 12}`;
   if (cache.has(key)) return cache.get(key);
-  const shirt = ANGKOT_TYPES[typeIndex].body;
   const skin = SKINS[seed % 3];
-  const pants = PANTS[(seed >> 1) % 3];
+  const pants = PANTS[(seed >> 1) % 4];
+  const hair = HAIRS[(seed >> 2) % 4];
   const b = new PartBuilder();
+  const hijab = variant === 1 || variant === 4;
 
   // kaki + sepatu
-  for (const s of [-1, 1]) {
-    b.box(0.075, 0.2, 0.085, pants, [s * 0.05, 0.12, 0]);
-    b.box(0.08, 0.04, 0.12, 0x1b1b1b, [s * 0.05, 0.02, -0.015]);
+  if (hijab) {
+    b.cyl(0.11, 0.16, 0.22, 8, shade(shirt, 0.8), [0, 0.14, 0]); // gamis
+    for (const s of [-1, 1]) b.rbox(0.08, 0.045, 0.12, 0.02, 0x2a2420, [s * 0.055, 0.022, -0.03]);
+  } else {
+    for (const s of [-1, 1]) {
+      b.box(0.09, 0.18, 0.1, pants, [s * 0.06, 0.13, 0]);
+      b.box(0.095, 0.05, 0.14, variant === 3 ? 0xf2f2f2 : 0x24201d, [s * 0.06, 0.025, -0.015]);
+    }
   }
-  // badan + lengan
-  const skirt = variant === 1 || variant === 4;
-  if (skirt) b.cyl(0.1, 0.14, 0.2, 6, darker(shirt, 0.85), [0, 0.15, 0]); // gamis/rok
-  b.cyl(0.1, 0.125, 0.25, 6, shirt, [0, 0.345, 0]);
+  // badan + lengan (badan tinggi dan lebar supaya warna baju jelas dari atas)
+  b.rbox(0.27, 0.33, 0.18, 0.08, shirt, [0, 0.355, 0]);
   for (const s of [-1, 1]) {
-    b.box(0.06, 0.2, 0.07, darker(shirt), [s * 0.14, 0.36, 0], { rot: [0, 0, s * 0.12] });
-    b.box(0.05, 0.05, 0.055, skin, [s * 0.155, 0.245, 0]);
+    b.cyl(0.04, 0.046, 0.23, 7, shade(shirt, 0.88), [s * 0.165, 0.375, 0], { rot: [0, 0, s * 0.16] });
+    b.ball(0.038, skin, [s * 0.19, 0.245, 0], { ws: 6, hs: 4 });
   }
   // kepala
-  b.blob(0.095, skin, [0, 0.555, 0]);
-  if (variant === 1 || variant === 4) {
+  const HY = 0.64;
+  b.ball(0.12, skin, [0, HY, 0], { ws: 11, hs: 8 });
+  for (const s of [-1, 1]) b.ball(0.016, 0x241c18, [s * 0.045, HY - 0.005, -0.11], { ws: 5, hs: 3 });
+
+  if (hijab) {
     const hj = HIJAB[seed % 3];
-    b.blob(0.112, hj, [0, 0.565, 0.012], { scale: [1, 1.05, 1] });
-    b.cyl(0.09, 0.14, 0.1, 6, hj, [0, 0.45, 0.005]);
-    b.box(0.1, 0.075, 0.02, skin, [0, 0.548, -0.098]); // wajah
+    b.ball(0.136, hj, [0, HY + 0.01, 0.018], { ws: 11, hs: 8 });
+    b.cyl(0.1, 0.175, 0.14, 9, hj, [0, HY - 0.115, 0.01]);
+    b.ball(0.094, skin, [0, HY - 0.008, -0.082], { ws: 9, hs: 6, scale: [0.92, 1, 0.5] }); // wajah
+    for (const s of [-1, 1]) b.ball(0.015, 0x241c18, [s * 0.04, HY - 0.005, -0.127], { ws: 5, hs: 3 });
   } else {
-    b.blob(0.1, HAIR, [0, 0.59, 0.015], { scale: [1, 0.7, 1] });
+    b.ball(0.128, hair, [0, HY + 0.03, 0.024], { ws: 11, hs: 8, scale: [1, 0.8, 1] });
+  }
+
+  if (variant === 0) {
+    if (seed % 2) b.cyl(0.088, 0.094, 0.08, 12, 0x1d1d22, [0, HY + 0.125, 0.01]); // peci
+    b.rbox(0.11, 0.03, 0.02, 0.008, 0xf2efe6, [0, 0.5, -0.086]); // kerah
   }
   if (variant === 2) {
-    b.cyl(0.1, 0.105, 0.06, 8, 0x2b2b2b, [0, 0.63, 0]);
-    b.box(0.14, 0.015, 0.1, 0x2b2b2b, [0, 0.605, -0.1]);
+    const hat = HATS[seed % 2];
+    b.ball(0.133, hat, [0, HY + 0.05, 0.01], { ws: 11, hs: 6, scale: [1, 0.62, 1] }); // topi
+    b.rbox(0.18, 0.022, 0.12, 0.01, hat, [0, HY + 0.05, -0.135]);
   }
   if (variant === 3) {
-    b.box(0.17, 0.2, 0.09, 0x3a3f4a, [0, 0.36, 0.13]); // ransel
-    b.box(0.12, 0.08, 0.03, 0x555b68, [0, 0.31, 0.18]);
+    b.rbox(0.21, 0.25, 0.11, 0.04, 0x3a4150, [0, 0.37, 0.135]); // ransel
+    b.rbox(0.14, 0.1, 0.04, 0.015, 0x596274, [0, 0.32, 0.19]);
   }
   if (variant === 4) {
-    b.box(0.12, 0.13, 0.06, 0xe8e2d0, [0.2, 0.2, 0]); // tas belanja
-    b.box(0.08, 0.06, 0.05, 0x4caf50, [0.2, 0.29, 0]);
+    b.rbox(0.13, 0.14, 0.07, 0.02, 0xeee7d3, [0.235, 0.19, 0]); // tas belanja
+    b.blob(0.045, 0x4caf50, [0.235, 0.275, 0], { detail: 0 });
   }
-  if (variant === 0) b.box(0.06, 0.012, 0.012, 0x1b1b1b, [0, 0.47, -0.11]); // kerah
+  if (variant === 5) {
+    b.cyl(0.02, 0.21, 0.095, 10, HATS[2], [0, HY + 0.135, 0.005]); // caping
+    b.cyl(0.21, 0.21, 0.012, 10, shade(HATS[2], 0.9), [0, HY + 0.085, 0.005]);
+  }
+  if (variant === 6) {
+    b.rbox(0.21, 0.25, 0.085, 0.04, hair, [0, HY - 0.085, 0.085]); // rambut panjang
+    b.rbox(0.07, 0.09, 0.05, 0.02, 0x7a5a3c, [-0.19, 0.24, 0.03]); // tas selempang
+  }
 
   const parts = b.build();
   cache.set(key, parts);
   return parts;
 }
 
-export function createPassenger(typeIndex, seed) {
+function createPerson(shirt, seed) {
   const variant = seed % VARIANT_COUNT;
   const root = new THREE.Group();
-  const body = meshFromParts(buildParts(typeIndex, variant, Math.floor(seed / VARIANT_COUNT)));
-  body.scale.setScalar(1.08);
+  const body = meshFromParts(buildParts(shirt, variant, Math.floor(seed / VARIANT_COUNT)));
   root.add(body);
   root.userData.body = body;
   return root;
+}
+
+export function createPassenger(typeIndex, seed) {
+  return createPerson(ANGKOT_TYPES[typeIndex].body, seed);
+}
+
+export function createNpc(seed) {
+  return createPerson(NPC_SHIRTS[seed % NPC_SHIRTS.length], seed);
 }

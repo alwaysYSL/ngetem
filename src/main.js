@@ -9,35 +9,25 @@ import { createLayout, MAX_SLOTS } from "./render/layout.js";
 import { Animator, ease, followPath } from "./tween.js";
 import { sfx } from "./audio.js";
 import { loadProgress, saveProgress } from "./progress.js";
+import { setupRenderer, makeLights, applyEnvironment } from "./render/stage.js";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const BOARD_INTERVAL = 0.075;
-const PITCH = THREE.MathUtils.degToRad(58);
+const PITCH = THREE.MathUtils.degToRad(61);
 const YAW = { N: 0, S: Math.PI, E: -Math.PI / 2, W: Math.PI / 2 };
 
 // ---------- renderer & scene ----------
 const canvas = $("scene");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-
-function makeLights(scene) {
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7f6a, 1.55));
-  const sun = new THREE.DirectionalLight(0xfff3dc, 2.1);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.bias = -0.0008;
-  sun.shadow.normalBias = 0.02;
-  scene.add(sun, sun.target);
-  return sun;
-}
+setupRenderer(renderer);
+applyEnvironment(renderer);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xbfe6ff);
+scene.background = new THREE.Color(0x6fb24a);
 const sun = makeLights(scene);
-const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 300);
+const camera = new THREE.PerspectiveCamera(26, 1, 1, 300);
 
 // ---------- state ----------
 const S = {
@@ -64,7 +54,7 @@ const S = {
 sfx.setEnabled(S.progress.sound);
 
 // ---------- kamera ----------
-function fitCamera(cam, bounds, { topPx = 20, bottomPx = 20, sidePx = 12, farHeight = 2.2 } = {}) {
+function fitCamera(cam, bounds, { topPx = 20, bottomPx = 20, sidePx = 0, farHeight = 2.0 } = {}) {
   const w = window.innerWidth;
   const h = window.innerHeight;
   cam.aspect = w / h;
@@ -113,14 +103,15 @@ function fitCamera(cam, bounds, { topPx = 20, bottomPx = 20, sidePx = 12, farHei
 function fitGameCamera() {
   if (!S.layout) return;
   const playing = S.mode === "play" || S.mode === "pause" || S.mode === "win" || S.mode === "lose";
-  fitCamera(camera, S.layout.bounds(), { topPx: playing ? 92 : 40, bottomPx: playing ? 64 : 40 });
+  // Atap terminal boleh berada di belakang HUD, seperti di gambar referensi.
+  fitCamera(camera, S.layout.bounds(), { topPx: playing ? 34 : 20, bottomPx: playing ? 10 : 0 });
   const b = S.layout.bounds();
   const cx = (b.minX + b.maxX) / 2;
   const cz = (b.minZ + b.maxZ) / 2;
-  sun.position.set(cx - 7, 14, cz + 6);
+  sun.position.set(cx - 8, 16, cz + 5);
   sun.target.position.set(cx, 0, cz);
-  const ext = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) * 0.75;
-  Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 50 });
+  const ext = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) * 0.72 + 2;
+  Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 60 });
   sun.shadow.camera.updateProjectionMatrix();
 }
 
@@ -156,7 +147,7 @@ function loadLevel(n, { animateIn = true } = {}) {
   S.group = new THREE.Group();
   scene.add(S.group);
 
-  S.world = buildWorld(S.layout, S.level.city.terminal);
+  S.world = buildWorld(S.layout, S.level.city.terminal, n);
   S.world.setUnlockedSlots(BASE_SLOTS);
   S.group.add(S.world.group);
 
@@ -168,7 +159,7 @@ function loadLevel(n, { animateIn = true } = {}) {
     const hit = createHitProxy(car.len);
     hit.userData.carId = car.id;
     root.add(hit);
-    const arrow = createDirectionArrow();
+    const arrow = createDirectionArrow(car.type);
     root.add(arrow);
     S.group.add(root);
     S.lotCars.set(car.id, { root, hit, arrow, busy: false });
@@ -198,8 +189,8 @@ function syncQueue(initial = false) {
     const pos = L.queuePos(k);
     if (!p) {
       p = createPassenger(g.queue[idx], (idx * 2654435761) >>> 7);
-      p.position.set(pos.x, 0.08, pos.z);
-      p.rotation.y = pos.facing > 0 ? -Math.PI / 2 : Math.PI / 2;
+      p.position.set(pos.x, L.sidewalkY, pos.z);
+      p.rotation.y = standYaw(pos);
       if (!initial) {
         p.scale.setScalar(0.01);
         S.anim.tween({ duration: 0.25, easing: ease.outBack, update: (t) => p.scale.setScalar(Math.max(0.01, t)) });
@@ -209,6 +200,11 @@ function syncQueue(initial = false) {
     }
     p.userData.target = pos;
   }
+}
+
+// Saat diam, penumpang menghadap jalan, sedikit menoleh ke arah antrean maju.
+function standYaw(pos) {
+  return Math.PI + 0.35 * pos.facing;
 }
 
 function updatePassengers(dt) {
@@ -227,7 +223,7 @@ function updatePassengers(dt) {
       body.position.y = Math.abs(Math.sin(S.time * 16 + p.id)) * 0.05;
     } else {
       body.position.y = 0;
-      p.rotation.y = t.facing > 0 ? -Math.PI / 2 : Math.PI / 2;
+      p.rotation.y = standYaw(t);
     }
   }
 }
@@ -397,7 +393,7 @@ function updateLabels() {
   const h = window.innerHeight;
   S.slotCars.forEach((slot, i) => {
     if (!slot || !slot.label.isConnected) return;
-    projV.set(slot.root.position.x, 1.35, slot.root.position.z).project(camera);
+    projV.set(slot.root.position.x, 1.45, slot.root.position.z).project(camera);
     slot.label.style.left = `${((projV.x + 1) / 2) * w}px`;
     slot.label.style.top = `${((1 - projV.y) / 2) * h}px`;
   });
@@ -533,7 +529,7 @@ function buildLevelGrid() {
 // ---------- garasi (showroom satu angkot) ----------
 const garage = (() => {
   const gScene = new THREE.Scene();
-  gScene.background = new THREE.Color(0xffe9b8);
+  gScene.background = new THREE.Color(0xffe2a6);
   const gSun = makeLights(gScene);
   const gCam = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
   const SPACING = 4;
@@ -542,18 +538,18 @@ const garage = (() => {
   let camX = 0;
 
   function build() {
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 40), new THREE.MeshLambertMaterial({ color: 0xf3e3bd }));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 40), new THREE.MeshLambertMaterial({ color: 0xf6dca4 }));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     gScene.add(floor);
-    const platMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
-    const rimMat = new THREE.MeshLambertMaterial({ color: 0x1d3557, flatShading: true });
+    const platMat = new THREE.MeshLambertMaterial({ color: 0x5b6069 });
+    const rimMat = new THREE.MeshLambertMaterial({ color: 0xf5c431 });
     ANGKOT_TYPES.forEach((t, i) => {
       const x = i * SPACING;
-      const plat = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.4, 0.14, 18), platMat);
+      const plat = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.4, 0.14, 40), platMat);
       plat.position.set(x, 0.07, 0);
       plat.receiveShadow = true;
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.46, 0.08, 18), rimMat);
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.44, 1.5, 0.1, 40), rimMat);
       rim.position.set(x, 0.04, 0);
       gScene.add(rim, plat);
       const car = createAngkot(i);
@@ -683,6 +679,7 @@ function tickOnce(dt, render = true) {
     garage.update(dt);
     if (render) renderer.render(garage.scene, garage.camera);
   } else {
+    S.world?.update(dt, S.time);
     if (!S.paused) {
       S.anim.tick(dt);
       if (S.mode === "play" || S.mode === "win" || S.mode === "lose") updateBoarding(dt);
@@ -697,6 +694,9 @@ function tickOnce(dt, render = true) {
 }
 
 // ---------- mulai ----------
+// Papan nama digambar ke canvas memakai font UI, jadi tunggu font siap dulu
+// (maksimal 1,5 detik supaya game tetap jalan kalau font gagal dimuat).
+await Promise.race([document.fonts.load('800 32px "Baloo 2"').catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
 const startN = Math.min(LEVEL_COUNT, Math.max(1, parseInt(params.get("level") || "0", 10) || S.progress.unlocked));
 resize();
 loadLevel(startN, { animateIn: params.has("level") });
@@ -707,6 +707,8 @@ requestAnimationFrame(frame);
 if (params.has("debug")) {
   window.__ngetem = {
     S,
+    renderer,
+    camera,
     tapCar,
     loadLevel,
     startLevel,

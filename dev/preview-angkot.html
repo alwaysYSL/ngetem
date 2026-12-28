@@ -1,39 +1,65 @@
 <!doctype html>
-<html lang="id"><head><meta charset="utf-8"><title>Preview angkot</title>
+<html lang="id"><head><meta charset="utf-8"><title>Preview model</title>
 <style>html,body{margin:0;background:#cfe8f7;overflow:hidden}</style>
 <script type="importmap">{"imports":{"three":"../vendor/three/three.module.js","three/addons/":"../vendor/three/addons/"}}</script>
 </head><body>
 <script type="module">
+// Pratinjau model. Parameter:
+//   ?what=angkot (bawaan) | orang
+//   ?view=34 (bawaan) | top | back | side
 import * as THREE from "three";
-import { createAngkot } from "../src/render/angkot.js";
+import { createAngkot, createDirectionArrow } from "../src/render/angkot.js";
+import { createPassenger, createNpc, VARIANT_COUNT } from "../src/render/people.js";
 import { ANGKOT_TYPES } from "../src/game/types.js";
+import { setupRenderer, makeLights, applyEnvironment } from "../src/render/stage.js";
 const params = new URLSearchParams(location.search);
 const view = params.get("view") || "34";
+const what = params.get("what") || "angkot";
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(2);
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
+setupRenderer(renderer);
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xffe9b8);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7f6a, 1.6));
-const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-sun.position.set(-4, 8, 5); sun.castShadow = true;
-sun.shadow.camera.left = -8; sun.shadow.camera.right = 8; sun.shadow.camera.top = 8; sun.shadow.camera.bottom = -8;
-sun.shadow.mapSize.set(2048, 2048);
-scene.add(sun);
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshLambertMaterial({ color: 0xf3e3bd }));
+applyEnvironment(renderer);
+const sun = makeLights(scene);
+sun.position.set(-4, 9, 5);
+Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8 });
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshLambertMaterial({ color: 0xe9dcc0 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-ANGKOT_TYPES.forEach((t, i) => {
-  const car = createAngkot(i);
-  const col = i % 3, row = Math.floor(i / 3);
-  car.position.set((col - 1) * 2.7, 0, (row - 0.5) * 2.9);
-  car.rotation.y = view === "top" ? 0 : (view === "back" ? 0.6 : Math.PI + 0.6);
-  scene.add(car);
-});
 const cam = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 100);
-if (view === "top") { cam.position.set(0, 16, 6); } else { cam.position.set(0, 7.5, 11.5); }
-cam.lookAt(0, 0.3, 0);
+if (what === "orang") {
+  for (let v = 0; v < VARIANT_COUNT; v++) {
+    for (let t = 0; t < 6; t++) {
+      const p = createPassenger(t, v + VARIANT_COUNT * (t + v));
+      p.position.set((v - (VARIANT_COUNT - 1) / 2) * 0.55, 0, (t - 2.5) * 0.6);
+      p.rotation.y = view === "back" ? 0 : Math.PI;
+      scene.add(p);
+    }
+  }
+  for (let i = 0; i < 8; i++) {
+    const p = createNpc(i * 7 + 3);
+    p.position.set((i - 3.5) * 0.55, 0, 2.3);
+    p.rotation.y = Math.PI;
+    scene.add(p);
+  }
+  if (view === "top") cam.position.set(0, 8, 4.2); else cam.position.set(0, 3.2, 7.5);
+  cam.lookAt(0, 0.25, 0.3);
+} else {
+  ANGKOT_TYPES.forEach((t, i) => {
+    const car = createAngkot(i);
+    const col = i % 3, row = Math.floor(i / 3);
+    car.position.set((col - 1) * 2.7, 0, (row - 0.5) * 2.9);
+    car.rotation.y = view === "top" ? 0 : view === "back" ? 0.6 : view === "side" ? Math.PI / 2 : Math.PI + 0.6;
+    if (view === "top" || params.has("arrow")) car.add(createDirectionArrow(i));
+    scene.add(car);
+  });
+  if (view === "top") cam.position.set(0, 16, 6);
+  else if (view === "side") cam.position.set(0, 3.5, 13);
+  else cam.position.set(0, 7.5, 11.5);
+  cam.lookAt(0, 0.3, 0);
+}
 renderer.render(scene, cam);
 document.title = "ready";
 </script></body></html>

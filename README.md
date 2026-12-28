@@ -1,14 +1,16 @@
 # Ngetem: Puzzle Angkot
 
-Prototipe game puzzle 3D low poly tentang angkot yang ngetem di terminal.
+Prototipe game puzzle 3D bergaya mainan tentang angkot yang ngetem di terminal.
 Konsep lengkap ada di [KONSEP.md](KONSEP.md).
 
 ## Teknologi
 
 - **Three.js** (WebGL), JavaScript murni tanpa bundler. Library disalin ke
   `vendor/` supaya game bisa langsung dijalankan sebagai file statis.
-- Semua model 3D dibuat lewat kode (`src/render/`), tanpa file aset. Tiap model
-  digabung jadi 1–2 mesh supaya ringan di HP.
+- Semua model 3D dan tekstur dibuat lewat kode (`src/render/`), tanpa file aset.
+  Tiap model digabung per material (doff, cat mengilap, kaca, lampu) supaya
+  ringan di HP.
+- Font UI: Baloo 2 (lisensi OFL), disalin ke `vendor/fonts/`.
 - Rencana rilis Android: dibungkus dengan Capacitor, iklan lewat plugin AdMob.
 
 ## Menjalankan
@@ -16,7 +18,7 @@ Konsep lengkap ada di [KONSEP.md](KONSEP.md).
 Game harus dibuka lewat server HTTP (bukan `file://`) karena memakai ES module.
 
 ```bash
-npm install        # sekali saja, untuk tes dan menyalin three.js
+npm install        # sekali saja, untuk tes dan menyalin three.js + font (npm run vendor)
 npx serve .        # atau: python3 -m http.server 8080
 ```
 
@@ -32,7 +34,8 @@ Parameter URL untuk pengembangan:
 | `?debug=1` | Aktifkan `window.__ngetem` untuk pengujian otomatis |
 
 `dev/preview-angkot.html` menampilkan keenam angkot sekaligus
-(`?view=34`, `?view=top`, `?view=back`).
+(`?view=34`, `?view=top`, `?view=back`, `?view=side`) atau semua variasi orang
+(`?what=orang`).
 
 ## Tes
 
@@ -69,12 +72,17 @@ src/game/               logika murni (tanpa grafik), bisa diuji di Node
   solver.js             pemain simulasi untuk tes dan penyetelan
   types.js              katalog 6 jenis angkot
 src/render/             model 3D dan dunia
+  kit.js                pembuat model: kotak membulat, loft, penggabung mesh
+  stage.js              renderer, cahaya, pantulan langit
+  textures.js           tekstur canvas: aspal, ubin, rumput, papan teks
   angkot.js             model 6 angkot
-  people.js             model penumpang
-  world.js              parkiran, jalan, terminal, dekorasi
+  people.js             model penumpang dan orang lalu lalang
+  props.js              pohon, palem, gerobak, motor, bangku, lampu, dll.
+  world.js              parkiran, jalan, gedung terminal, penataan dekorasi
   layout.js             koordinat dan rute
 tests/                  tes logika (node --test)
 scripts/                penyetel level, penyalin three.js
 dev/                    halaman pratinjau model
+docs/                   gambar referensi desain dan tangkapan layar
 docs/mockup-2d-v0/      mockup 2D awal (nama lama "Angkot Jam")
 ```
