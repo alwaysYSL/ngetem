@@ -1,6 +1,7 @@
 // Tata letak dunia (dalam unit 3D). Murni hitungan, tanpa three.js.
 //
 //   z kecil (atas layar)  : gedung terminal
+//                           kanopi kaca + bangku, kios
 //                           trotoar + antrean penumpang
 //                           jalur berangkat
 //                           jalur ngetem (slot)
@@ -27,13 +28,17 @@ export function createLayout(cols, rows) {
     ringRight: halfW + RING,
     slotZ: -2.15,
     laneZ: -3.65,
-    sidewalkZ0: -4.25,
-    sidewalkZ1: -5.75,
-    queueRowsZ: [-4.62, -5.22],
-    terminalZ: -6.6,
+    sidewalkZ0: -4.25, // tepi trotoar di sisi jalur berangkat
+    sidewalkY: 0.07, // tinggi permukaan trotoar
+    queueRowsZ: [-4.7, -5.28],
+    plazaZ: -6.45, // tepi depan kanopi terminal
+    terminalZ: -7.5, // dinding depan gedung terminal
   };
   L.slotsHalfSpan = ((MAX_SLOTS - 1) / 2) * SLOT_SPACING + 0.6;
-  L.worldHalfW = Math.max(halfW + RING + 0.6, L.slotsHalfSpan + 0.4);
+  L.lotHalfW = halfW + RING + 0.55; // tepi aspal di sekeliling parkiran
+  L.bayHalfW = L.slotsHalfSpan + 0.3; // tepi aspal jalur ngetem
+  L.roadHalfW = Math.max(L.lotHalfW, L.bayHalfW);
+  L.worldHalfW = L.roadHalfW + 1.25; // setengah lebar yang selalu terlihat di layar
 
   L.cellCenter = (c, r) => ({ x: c - halfW + 0.5, z: r + 0.5 });
 
@@ -73,7 +78,7 @@ export function createLayout(cols, rows) {
 
   L.departRoute = (slotIndex) => {
     const s = L.slotPos(slotIndex);
-    return [s, { x: s.x, z: L.laneZ }, { x: -L.worldHalfW - 6, z: L.laneZ }];
+    return [s, { x: s.x, z: L.laneZ }, { x: -L.worldHalfW - 14, z: L.laneZ }];
   };
 
   // Jarak maju saat angkot menabrak penghalang.
@@ -93,8 +98,8 @@ export function createLayout(cols, rows) {
   L.bounds = () => ({
     minX: -L.worldHalfW,
     maxX: L.worldHalfW,
-    minZ: L.terminalZ - 1.3,
-    maxZ: L.ringBottom + 0.6,
+    minZ: L.terminalZ - 0.9,
+    maxZ: L.ringBottom + 1.5,
   });
 
   return L;

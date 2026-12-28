@@ -1,256 +1,335 @@
-// Model angkot low poly. Badan mengikuti siluet minivan angkot (hidung
-// pendek, kaca depan miring, kabin kotak, pintu geser kiri terbuka).
-// Setiap jenis punya ciri khas sendiri, terutama di atap karena kamera
-// melihat dari atas.
+// Model angkot. Badan dibentuk dari deretan penampang (loft) supaya membulat
+// seperti mobil mainan: hidung pendek, kaca depan miring, kabin kotak, pintu
+// geser kiri terbuka. Kaca dan strip samping menyatu dengan badan. Setiap
+// jenis punya ciri khas sendiri, terutama di atap karena kamera melihat dari
+// atas.
 //
-// Ukuran: panjang 1.8, lebar 0.84 (1 unit = 1 kotak parkir).
-// Arah depan = -Z.
+// Ukuran: panjang 1.86, lebar 0.86 (1 unit = 1 kotak parkir).
+// Arah depan = -Z, kiri mobil = -X.
 import * as THREE from "three";
-import { PartBuilder, meshFromParts } from "./kit.js";
+import { MATERIALS, PartBuilder, meshFromParts, shade, tint } from "./kit.js";
 import { ANGKOT_TYPES } from "../game/types.js";
 import { textTexture } from "./textures.js";
 
-export const CAR_LENGTH = 1.8;
-export const CAR_WIDTH = 0.84;
+export const CAR_LENGTH = 1.86;
+export const CAR_WIDTH = 0.86;
 const L = CAR_LENGTH;
 const W = CAR_WIDTH;
-const ROOF = 0.86;
+const HW = W / 2;
+const ROOF = 0.9;
+const BELT = 0.55; // tepi bawah kaca samping
+const S0 = 0.37; // strip samping: bawah
+const S1 = 0.45; // strip samping: atas
 const uz = (u) => L / 2 - u; // u: jarak dari bumper belakang ke depan
 
 const C = {
-  glass: 0x2b4158,
-  tint: 0x0e0f14,
-  interior: 0x1d1f24,
-  seat: 0x7a4a2a,
-  tire: 0x1f1f22,
+  glass: 0x1c2836,
+  tint: 0x08090d,
+  interior: 0x23252b,
+  seat: 0x8a5632,
+  tire: 0x1d1d20,
   black: 0x24262b,
-  chrome: 0xd5dbe2,
-  headlight: 0xfff4c2,
+  under: 0x17181b,
+  chrome: 0xe3e8ee,
+  headlight: 0xfff6d0,
   tail: 0xff2a2a,
   amber: 0xffa21a,
   plate: 0x16171a,
 };
 
-function addBody(b, body) {
-  const s = new THREE.Shape();
-  s.moveTo(0, 0.16);
-  s.lineTo(L, 0.16);
-  s.lineTo(L, 0.42);
-  s.lineTo(L - 0.2, 0.5);
-  s.lineTo(L - 0.44, ROOF);
-  s.lineTo(0.03, ROOF);
-  s.lineTo(0, ROOF - 0.04);
-  s.closePath();
-  const geo = new THREE.ExtrudeGeometry(s, { depth: W, bevelEnabled: false });
-  geo.translate(-L / 2, 0, -W / 2);
-  geo.rotateY(Math.PI / 2);
-  b.add(geo, body);
-  // talang air di tepi atap
-  const trim = new THREE.Color(body).multiplyScalar(0.72).getHex();
-  for (const side of [-1, 1]) b.box(0.025, 0.025, L - 0.5, trim, [side * (W / 2 - 0.005), ROOF + 0.005, uz((L - 0.44) / 2 + 0.02)]);
+// Penampang badan dari belakang ke depan: [u, skala lebar, bawah, atas].
+const WS_TOP = L - 0.455; // kaca depan: tepi atas
+const WS_BOTTOM = L - 0.25; // kaca depan: tepi bawah
+const STATIONS = [
+  [0, 0.86, 0.21, ROOF - 0.08],
+  [0.03, 0.955, 0.165, ROOF - 0.025],
+  [0.09, 1, 0.14, ROOF],
+  [0.13, 1, 0.14, ROOF],
+  [0.49, 1, 0.14, ROOF],
+  [0.55, 1, 0.14, ROOF],
+  [0.91, 1, 0.14, ROOF],
+  [0.98, 1, 0.14, ROOF],
+  [L - 0.54, 1, 0.14, ROOF],
+  [L - 0.5, 1, 0.14, ROOF],
+  [WS_TOP, 1, 0.14, ROOF - 0.04],
+  [WS_BOTTOM, 1, 0.14, 0.61],
+  [L - 0.205, 1, 0.14, 0.565],
+  [L - 0.09, 1, 0.14, 0.535],
+  [L - 0.03, 0.955, 0.165, 0.5],
+  [L, 0.86, 0.21, 0.45],
+];
+const SIDE_WINDOWS = [[0.13, 0.49], [0.55, 0.91], [0.98, L - 0.54], [WS_TOP, WS_BOTTOM]];
+const DOOR = [0.55, 0.91]; // lubang pintu geser di sisi kiri
+const HALF = 11; // jumlah titik setengah penampang
+
+function ringAt([u, ws, bottom, top]) {
+  const w = HW * ws;
+  const rb = 0.05;
+  const rt = top > 0.8 ? 0.075 : 0.05;
+  const belt = Math.min(BELT, top - rt - 0.004);
+  const s1 = Math.min(S1, belt - 0.004);
+  const s0 = Math.min(S0, s1 - 0.004);
+  const ti = 0.045 * Math.max(0, Math.min(1, (top - 0.62) / (ROOF - 0.62))); // kabin menyempit ke atas
+  const half = [
+    [0, bottom],
+    [w - rb, bottom],
+    [w - 0.293 * rb, bottom + 0.293 * rb],
+    [w, bottom + rb],
+    [w, s0],
+    [w, s1],
+    [w, belt],
+    [w - ti, top - rt],
+    [w - ti - 0.293 * rt, top - 0.293 * rt],
+    [w - ti - rt, top],
+    [0, top + 0.014],
+  ];
+  const z = uz(u);
+  const ring = half.map(([x, y]) => [x, y, z]);
+  for (let k = HALF - 2; k >= 1; k--) ring.push([-half[k][0], half[k][1], z]);
+  return ring;
 }
 
-function sidePane(b, side, u0, u1, color, v0 = 0.56, v1 = 0.8, out = 0.006) {
-  b.box(0.02, v1 - v0, u1 - u0, color, [side * (W / 2 + out), (v0 + v1) / 2, uz((u0 + u1) / 2)]);
+const within = (u, [a, b]) => u > a && u < b;
+
+function addBody(b, st) {
+  const rings = STATIONS.map(ringAt);
+  const n = rings[0].length;
+  const body = { color: st.body };
+  const glass = { color: st.glass, mat: "glass" };
+  const interior = { color: C.interior, mat: "paint" };
+  const lower = { color: st.lower ?? st.body };
+  const stripe = { color: st.stripe ?? st.body };
+  const roof = { color: st.roof ?? st.body };
+  const under = { color: C.under, mat: "paint" };
+  b.loft(rings, (i, j) => {
+    const seg = j < HALF - 1 ? j : n - 1 - j; // 0 = kolong ... 9 = atap
+    const left = j >= HALF - 1;
+    const um = (STATIONS[i][0] + STATIONS[i + 1][0]) / 2;
+    if (seg === 0) return under;
+    if (left && seg >= 3 && seg <= 6 && within(um, DOOR)) return interior;
+    if (seg === 9) return within(um, [WS_TOP, WS_BOTTOM]) ? glass : roof;
+    if (seg === 6) return SIDE_WINDOWS.some((r) => within(um, r)) ? glass : body;
+    if (seg === 4) return stripe;
+    if (seg <= 3) return lower;
+    return body;
+  });
+  b.cap(rings[0], [0, 0, 1], st.body);
+  b.cap(rings[rings.length - 1], [0, 0, -1], st.body);
+
+  // rusuk atap
+  const rib = tint(st.roof ?? st.body, 0.16);
+  const ribLen = L - 0.5 - 0.16;
+  for (const x of [-0.24, -0.12, 0, 0.12, 0.24]) b.rbox(0.05, 0.022, ribLen, 0.011, rib, [x, ROOF + 0.007, uz(0.08 + ribLen / 2)]);
+
+  // pintu geser kiri: lubang pintu, jok, pijakan, dan daun pintu yang tergeser ke belakang
+  const x = -(HW + 0.004);
+  b.rbox(0.02, 0.1, 0.3, 0.008, C.seat, [x, 0.4, uz(0.73)], { mat: "paint" });
+  b.rbox(0.02, 0.2, 0.05, 0.008, C.seat, [x, 0.52, uz(0.6)], { mat: "paint" });
+  b.rbox(0.07, 0.03, 0.36, 0.012, 0x9aa0a8, [-(HW + 0.02), 0.165, uz(0.73)]);
+  b.rbox(0.03, 0.64, 0.37, 0.014, st.body, [-(HW + 0.022), 0.51, uz(0.325)]);
+  b.rbox(0.02, 0.24, 0.3, 0.008, st.glass, [-(HW + 0.03), 0.69, uz(0.325)], { mat: "glass" });
 }
 
-function addGlass(b, glass, body) {
-  // kanan (+X): 3 jendela penumpang + jendela sopir
-  for (const [u0, u1] of [[0.1, 0.46], [0.52, 0.88], [0.94, 1.24], [1.28, 1.36]]) sidePane(b, 1, u0, u1, glass);
-  // kiri (-X): jendela belakang, pintu geser terbuka, jendela sopir
-  sidePane(b, -1, 0.1, 0.32, glass);
-  sidePane(b, -1, 1.28, 1.36, glass);
-  sidePane(b, -1, 0.78, 1.22, C.interior, 0.2, 0.82, 0.008); // lubang pintu
-  b.box(0.015, 0.08, 0.4, C.seat, [-(W / 2 + 0.012), 0.38, uz(1.0)]); // jok terlihat dari pintu
-  b.box(0.07, 0.03, 0.42, 0x8d939b, [-(W / 2 + 0.03), 0.17, uz(1.0)]); // pijakan
-  // daun pintu geser (bergeser ke belakang, menutupi sisi kiri)
-  b.box(0.02, 0.62, 0.44, body, [-(W / 2 + 0.026), 0.5, uz(0.56)]);
-  sidePane(b, -1, 0.4, 0.72, glass, 0.57, 0.79, 0.04);
-
-  // kaca depan miring
-  const theta = Math.atan2(0.24, 0.36);
-  const um = L - 0.32;
-  const vm = 0.68;
-  b.box(W - 0.12, 0.36, 0.02, glass, [0, vm + Math.sin(theta) * 0.012, uz(um) - Math.cos(theta) * 0.012], { rot: [theta, 0, 0] });
-  for (const x of [-0.17, 0.12]) b.box(0.22, 0.012, 0.014, C.black, [x, 0.535, uz(L - 0.215)], { rot: [0, 0, x < 0 ? 0.12 : -0.12] });
-  // kaca belakang
-  b.box(W - 0.2, 0.22, 0.02, glass, [0, 0.68, L / 2 + 0.006]);
-}
-
-function addWheels(b, { tireR = 0.16, rimR = 0.09, rim = 0xb8bcc4, width = 0.12 }) {
-  for (const u of [0.34, L - 0.38]) {
-    for (const side of [-1, 1]) {
-      const x = side * (W / 2 - 0.02);
-      b.cyl(tireR, tireR, width, 10, C.tire, [x, tireR, uz(u)], { rot: [0, 0, Math.PI / 2] });
-      b.cyl(rimR, rimR, width + 0.01, 8, rim, [x + side * 0.003, tireR, uz(u)], { rot: [0, 0, Math.PI / 2] });
-      b.cyl(0.03, 0.03, 0.012, 6, C.black, [x + side * (width / 2 + 0.012), tireR, uz(u)], { rot: [0, 0, Math.PI / 2] });
+function addWheels(b, { tireR = 0.175, rimR = 0.105, rim = 0xc4c9d1, width = 0.13 }) {
+  const side = [0, 0, Math.PI / 2];
+  for (const u of [0.37, L - 0.37]) {
+    for (const s of [-1, 1]) {
+      const x = s * (HW - width / 2 + 0.03);
+      b.cyl(0.215, 0.215, 0.012, 12, C.under, [s * (HW + 0.001), tireR, uz(u)], { rot: side, mat: "paint" }); // lengkung spatbor
+      b.cyl(tireR, tireR, width, 14, C.tire, [x, tireR, uz(u)], { rot: side, mat: "paint" });
+      b.cyl(rimR, rimR, width + 0.012, 10, rim, [x, tireR, uz(u)], { rot: side });
+      b.cyl(rimR * 0.4, rimR * 0.4, width + 0.03, 6, shade(rim, 0.55), [x, tireR, uz(u)], { rot: side });
     }
   }
 }
 
-function addFrontRear(b, bumper) {
+function addFrontRear(b, st) {
   const zf = -L / 2;
   const zr = L / 2;
-  for (const side of [-1, 1]) {
-    b.box(0.15, 0.07, 0.02, C.headlight, [side * 0.27, 0.33, zf - 0.012], { glow: true });
-    b.box(0.05, 0.04, 0.02, C.amber, [side * 0.375, 0.33, zf - 0.012], { glow: true });
-    b.box(0.06, 0.16, 0.02, C.tail, [side * 0.36, 0.42, zr + 0.012], { glow: true });
+  for (const s of [-1, 1]) {
+    b.rbox(0.16, 0.08, 0.03, 0.014, C.headlight, [s * 0.25, 0.365, zf - 0.004], { glow: true });
+    b.rbox(0.05, 0.05, 0.03, 0.012, C.amber, [s * 0.345, 0.36, zf + 0.006], { glow: true });
+    b.rbox(0.065, 0.2, 0.03, 0.014, C.tail, [s * 0.315, 0.47, zr + 0.002], { glow: true });
+    b.rbox(0.065, 0.05, 0.032, 0.012, C.amber, [s * 0.315, 0.335, zr + 0.002], { glow: true });
     // spion
-    b.box(0.08, 0.02, 0.02, C.black, [side * (W / 2 + 0.04), 0.58, uz(L - 0.4)]);
-    b.box(0.03, 0.08, 0.06, C.black, [side * (W / 2 + 0.085), 0.62, uz(L - 0.4)]);
+    b.rbox(0.07, 0.025, 0.025, 0.01, C.black, [s * (HW + 0.03), 0.6, uz(L - 0.36)], { mat: "paint" });
+    b.rbox(0.035, 0.09, 0.06, 0.014, st.body, [s * (HW + 0.075), 0.63, uz(L - 0.36)]);
   }
-  b.box(0.3, 0.07, 0.02, 0x2a2a2a, [0, 0.33, zf - 0.012]); // gril
-  b.box(W + 0.04, 0.08, 0.07, bumper, [0, 0.2, zf - 0.025]);
-  b.box(W + 0.04, 0.08, 0.07, bumper, [0, 0.2, zr + 0.025]);
-  b.box(0.24, 0.06, 0.01, C.plate, [0, 0.2, zf - 0.065]);
-  b.box(0.24, 0.06, 0.01, C.plate, [0, 0.27, zr + 0.065]);
+  b.rbox(0.3, 0.07, 0.02, 0.01, C.black, [0, 0.365, zf - 0.003], { mat: "paint" }); // gril
+  b.rbox(0.09, 0.03, 0.02, 0.008, C.chrome, [0, 0.365, zf - 0.012]); // lambang
+  b.rbox(W * 0.94, 0.1, 0.12, 0.04, st.bumper, [0, 0.235, zf + 0.012], );
+  b.rbox(W * 0.94, 0.1, 0.12, 0.04, st.bumper, [0, 0.235, zr - 0.012]);
+  b.rbox(0.22, 0.065, 0.012, 0.005, C.plate, [0, 0.235, zf - 0.05], { mat: "paint" });
+  b.rbox(0.22, 0.065, 0.012, 0.005, C.plate, [0, 0.335, zr + 0.004], { mat: "paint" });
+  // kaca belakang + gagang pintu belakang
+  b.rbox(0.58, 0.22, 0.02, 0.03, st.glass, [0, 0.69, zr - 0.004], { mat: "glass" });
+  b.rbox(0.12, 0.022, 0.02, 0.008, C.chrome, [0, 0.52, zr + 0.002]);
+  // wiper
+  for (const x of [-0.16, 0.1]) b.box(0.2, 0.01, 0.012, C.black, [x, 0.628, uz(WS_BOTTOM) + 0.022], { rot: [0, 0, x < 0 ? 0.1 : -0.1], mat: "paint" });
 }
 
-function addStripes(b, stripes, u0 = 0.02, u1 = L - 0.13) {
-  for (const s of stripes) {
-    for (const side of [-1, 1]) b.box(0.012, s.h, u1 - u0, s.color, [side * (W / 2 + 0.004), s.y, uz((u0 + u1) / 2)]);
-    b.box(W - 0.02, s.h, 0.012, s.color, [0, s.y, L / 2 + 0.004]); // menyambung ke belakang
-  }
+// Pipa memanjang/melintang untuk rak atap.
+function pipe(b, color, from, to, r = 0.014) {
+  const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
+  const len = Math.hypot(dx, dy, dz);
+  const rot = Math.abs(dx) > Math.abs(dz) && Math.abs(dx) > Math.abs(dy) ? [0, 0, Math.PI / 2] : Math.abs(dz) > Math.abs(dy) ? [Math.PI / 2, 0, 0] : [0, 0, 0];
+  b.cyl(r, r, len, 5, color, [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2], { rot });
 }
 
-function addRoofRack(b, color, y = 0.95, u0 = 0.25, u1 = 1.35, halfW = 0.33) {
-  for (const side of [-1, 1]) b.box(0.03, 0.03, u1 - u0, color, [side * halfW, y, uz((u0 + u1) / 2)]);
-  for (const u of [u0, (u0 * 2 + u1) / 3, (u0 + u1 * 2) / 3, u1]) b.box(halfW * 2 + 0.03, 0.03, 0.03, color, [0, y, uz(u)]);
-  for (const u of [u0, u1]) for (const side of [-1, 1]) b.box(0.03, y - ROOF, 0.03, color, [side * halfW, (y + ROOF) / 2, uz(u)]);
+function addRoofRack(b, color, y = ROOF + 0.075, u0 = 0.2, u1 = 1.3, halfW = 0.31) {
+  for (const s of [-1, 1]) pipe(b, color, [s * halfW, y, uz(u0)], [s * halfW, y, uz(u1)]);
+  for (let k = 0; k <= 4; k++) {
+    const u = u0 + ((u1 - u0) * k) / 4;
+    pipe(b, color, [-halfW, y, uz(u)], [halfW, y, uz(u)]);
+  }
+  for (const u of [u0, (u0 + u1) / 2, u1]) for (const s of [-1, 1]) pipe(b, color, [s * halfW, ROOF - 0.02, uz(u)], [s * halfW, y, uz(u)]);
 }
 
 function addUnderglow(b, color) {
-  b.box(W - 0.08, 0.01, L - 0.28, color, [0, 0.045, 0], { glow: true });
+  b.box(W - 0.06, 0.01, L - 0.24, color, [0, 0.03, 0], { glow: true });
+}
+
+// Garis tipis di samping, tepat di bawah strip utama (hanya di bagian lurus badan).
+function addPinstripe(b, color, y, h = 0.022) {
+  for (const s of [-1, 1]) b.box(0.008, h, L - 0.2, color, [s * (HW + 0.002), y, 0]);
 }
 
 // ---------- ciri khas tiap jenis ----------
 
 const BUILDERS = {
-  biru(b, t) {
-    addStripes(b, [{ y: 0.47, h: 0.05, color: 0xffffff }, { y: 0.41, h: 0.035, color: 0xff8a1e }]);
-    b.box(0.3, 0.04, 0.3, 0xcfd6dd, [0, ROOF + 0.02, uz(0.75)]); // ventilasi atap
-    for (const side of [-1, 1]) b.box(0.04, 0.05, 0.04, C.black, [side * 0.2, ROOF + 0.025, uz(L - 0.62)]);
-    b.box(0.56, 0.14, 0.13, 0xf4f4f4, [0, ROOF + 0.12, uz(L - 0.62)]); // kotak papan trayek
+  biru(b) {
+    addPinstripe(b, 0xff8a1e, S0 - 0.02);
+    b.rbox(0.3, 0.035, 0.3, 0.015, 0xdfe5eb, [0, ROOF + 0.022, uz(0.55)]); // ventilasi atap
+    b.rbox(0.6, 0.17, 0.15, 0.03, 0xf6f6f6, [0, ROOF + 0.1, uz(L - 0.68)]); // kotak papan trayek
   },
 
   hijau(b) {
-    addStripes(b, [{ y: 0.45, h: 0.06, color: 0xffd23f }, { y: 0.39, h: 0.02, color: 0xffffff }]);
-    addRoofRack(b, 0x3b3f45);
+    addPinstripe(b, 0xffffff, S0 - 0.02, 0.016);
+    addRoofRack(b, 0xd9dee4);
     // "tanduk" krom di depan
-    const z = -L / 2 - 0.1;
-    for (const side of [-1, 1]) {
-      b.box(0.035, 0.26, 0.035, C.chrome, [side * 0.22, 0.3, z]);
-      b.box(0.035, 0.035, 0.09, C.chrome, [side * 0.22, 0.22, z + 0.05]);
-      b.box(0.035, 0.13, 0.035, C.chrome, [side * 0.27, 0.48, z], { rot: [0, 0, side * -0.5] });
+    const z = -L / 2 - 0.085;
+    for (const s of [-1, 1]) {
+      pipe(b, C.chrome, [s * 0.2, 0.17, z], [s * 0.2, 0.47, z], 0.02);
+      pipe(b, C.chrome, [s * 0.2, 0.22, z], [s * 0.2, 0.22, z + 0.09], 0.016);
     }
-    b.box(0.5, 0.035, 0.035, C.chrome, [0, 0.43, z]);
-    b.box(0.07, 0.05, 0.02, C.headlight, [0, 0.43, z - 0.02], { glow: true });
+    pipe(b, C.chrome, [-0.3, 0.47, z], [0.3, 0.47, z], 0.02);
+    pipe(b, C.chrome, [-0.2, 0.33, z], [0.2, 0.33, z], 0.014);
+    for (const s of [-1, 1]) b.rbox(0.07, 0.06, 0.03, 0.014, C.headlight, [s * 0.09, 0.535, z], { glow: true });
   },
 
   merah(b) {
-    addStripes(b, [{ y: 0.48, h: 0.035, color: 0xffd400 }]);
-    // stiker diagonal di samping
-    for (const side of [-1, 1]) {
-      [[0xffd400, 0.35], [0x111111, 0.62], [0xffffff, 0.89]].forEach(([col, u]) =>
-        b.box(0.012, 0.045, 0.5, col, [side * (W / 2 + 0.007), 0.3, uz(u)], { rot: [0.45, 0, 0] }),
+    // stiker api di samping
+    for (const s of [-1, 1]) {
+      [[0xffd400, 0.3], [0x111111, 0.52], [0xffffff, 0.74]].forEach(([col, u]) =>
+        b.box(0.008, 0.045, 0.42, col, [s * (HW + 0.003), 0.28, uz(u)], { rot: [0.42, 0, 0] }),
       );
-      b.box(0.012, 0.05, 0.3, 0x29e6ff, [side * (W / 2 + 0.007), 0.3, uz(1.45)]);
-      b.box(0.02, 0.05, L - 0.72, C.black, [side * (W / 2 + 0.006), 0.19, uz(L / 2)]); // side skirt
+      b.rbox(0.03, 0.05, L - 0.84, 0.012, C.black, [s * (HW + 0.004), 0.17, 0], { mat: "paint" }); // side skirt
     }
-    // strip balap di atap (terlihat dari atas)
-    for (const side of [-1, 1]) {
-      b.box(0.08, 0.012, L - 0.5, 0xffd400, [side * 0.11, ROOF + 0.006, uz((L - 0.44) / 2)]);
-      b.box(0.03, 0.012, L - 0.5, 0x111111, [side * 0.18, ROOF + 0.006, uz((L - 0.44) / 2)]);
+    // strip balap di atap (terlihat jelas dari atas)
+    const len = L - 0.5 - 0.1;
+    for (const s of [-1, 1]) {
+      b.box(0.1, 0.012, len, 0xffd400, [s * 0.12, ROOF + 0.02, uz(0.06 + len / 2)]);
+      b.box(0.035, 0.012, len, 0x16171a, [s * 0.21, ROOF + 0.02, uz(0.06 + len / 2)]);
     }
     // spoiler besar
-    b.box(0.92, 0.03, 0.24, 0x15161a, [0, ROOF + 0.17, uz(0.14)]);
-    for (const side of [-1, 1]) {
-      b.box(0.04, 0.16, 0.06, 0x15161a, [side * 0.3, ROOF + 0.08, uz(0.14)]);
-      b.box(0.02, 0.12, 0.26, 0x15161a, [side * 0.46, ROOF + 0.16, uz(0.14)]);
+    b.rbox(0.96, 0.035, 0.26, 0.016, 0x15161a, [0, ROOF + 0.2, uz(0.1)]);
+    for (const s of [-1, 1]) {
+      b.rbox(0.04, 0.2, 0.08, 0.014, 0x15161a, [s * 0.3, ROOF + 0.1, uz(0.12)]);
+      b.rbox(0.025, 0.13, 0.3, 0.012, 0xffd400, [s * 0.48, ROOF + 0.2, uz(0.1)]);
     }
     // terompet klakson kembar
-    for (const side of [-1, 1]) b.cyl(0.05, 0.022, 0.3, 8, 0xe3e6ea, [side * 0.12, ROOF + 0.07, uz(L - 0.6)], { rot: [-Math.PI / 2, 0, 0] });
+    for (const s of [-1, 1]) b.cyl(0.06, 0.024, 0.32, 12, C.chrome, [s * 0.3, ROOF + 0.075, uz(L - 0.72)], { rot: [-Math.PI / 2, 0, 0] });
     // lampu sorot di atap
-    b.box(0.7, 0.05, 0.06, C.black, [0, ROOF + 0.03, uz(L - 0.78)]);
-    for (let i = 0; i < 5; i++) b.box(0.09, 0.05, 0.03, 0xffc233, [-0.28 + i * 0.14, ROOF + 0.03, uz(L - 0.78) - 0.035], { glow: true });
+    b.rbox(0.42, 0.06, 0.07, 0.02, C.black, [0, ROOF + 0.04, uz(L - 0.56)], { mat: "paint" });
+    for (let i = 0; i < 4; i++) b.rbox(0.085, 0.05, 0.03, 0.012, 0xffd76a, [-0.15 + i * 0.1, ROOF + 0.04, uz(L - 0.56) - 0.03], { glow: true });
     // lampu kabut + knalpot krom
-    for (const side of [-1, 1]) b.box(0.07, 0.04, 0.02, 0xfff7b0, [side * 0.2, 0.2, -L / 2 - 0.065], { glow: true });
-    b.cyl(0.03, 0.03, 0.14, 8, 0xe3e6ea, [0.3, 0.15, L / 2 + 0.05], { rot: [Math.PI / 2, 0, 0] });
+    for (const s of [-1, 1]) b.rbox(0.07, 0.04, 0.02, 0.01, 0xfff7b0, [s * 0.2, 0.235, -L / 2 - 0.05], { glow: true });
+    b.cyl(0.032, 0.032, 0.14, 10, C.chrome, [0.28, 0.15, L / 2 + 0.04], { rot: [Math.PI / 2, 0, 0] });
     addUnderglow(b, 0x29e6ff);
   },
 
   kuning(b) {
-    b.box(W + 0.012, 0.25, L + 0.012, 0x1f8a4c, [0, 0.285, 0]); // dua warna: bawah hijau
-    addStripes(b, [{ y: 0.425, h: 0.02, color: 0xffffff }]);
-    addRoofRack(b, 0x222222);
-    b.box(0.3, 0.14, 0.4, 0xc0392b, [-0.15, ROOF + 0.17, uz(0.6)]); // koper
-    b.box(0.3, 0.02, 0.06, 0x222222, [-0.15, ROOF + 0.25, uz(0.6)]);
-    b.box(0.22, 0.16, 0.2, 0x2c5aa0, [0.18, ROOF + 0.18, uz(0.48)]); // ransel
-    b.box(0.16, 0.08, 0.04, 0x1f3f73, [0.18, ROOF + 0.15, uz(0.48) + 0.11]);
-    b.box(0.28, 0.18, 0.28, 0xc89f6a, [0.08, ROOF + 0.19, uz(1.02)], { rot: [0, 0.3, 0] }); // kardus
-    b.box(0.29, 0.02, 0.05, 0x9c7a4c, [0.08, ROOF + 0.285, uz(1.02)], { rot: [0, 0.3, 0] });
+    const m = { mat: "paint" };
+    addRoofRack(b, 0x2a2c31);
+    const y = ROOF + 0.09;
+    b.rbox(0.27, 0.16, 0.4, 0.035, 0xc8362b, [-0.15, y + 0.08, uz(0.5)], m); // koper merah
+    b.rbox(0.08, 0.02, 0.14, 0.01, 0x2a2c31, [-0.15, y + 0.17, uz(0.5)], m);
+    b.rbox(0.27, 0.14, 0.3, 0.035, 0xa82b22, [-0.15, y + 0.07, uz(0.9)], m); // koper kedua
+    b.rbox(0.25, 0.17, 0.3, 0.06, 0x2c6fc0, [0.16, y + 0.085, uz(0.45)], m); // ransel biru
+    b.rbox(0.16, 0.09, 0.05, 0.02, 0x1f4f8f, [0.16, y + 0.07, uz(0.45) + 0.15], m);
+    b.rbox(0.28, 0.18, 0.28, 0.012, 0xd0a871, [0.14, y + 0.09, uz(0.84)], { ...m, rot: [0, 0.2, 0] }); // kardus
+    b.box(0.285, 0.012, 0.05, 0xa58150, [0.14, y + 0.181, uz(0.84)], { ...m, rot: [0, 0.2, 0] });
+    b.rbox(0.42, 0.1, 0.22, 0.045, 0x3f8f5a, [0, y + 0.05, uz(1.18)], m); // tas gulung
     // tangga belakang
-    for (const x of [0.24, 0.37]) b.box(0.025, 0.66, 0.025, 0x222222, [x, 0.53, L / 2 + 0.04]);
-    for (const y of [0.3, 0.45, 0.6, 0.75]) b.box(0.15, 0.02, 0.02, 0x222222, [0.305, y, L / 2 + 0.04]);
+    for (const x of [0.2, 0.33]) pipe(b, 0x2a2c31, [x, 0.3, L / 2 + 0.035], [x, ROOF + 0.02, L / 2 + 0.035], 0.012);
+    for (const yy of [0.38, 0.52, 0.66, 0.8]) pipe(b, 0x2a2c31, [0.2, yy, L / 2 + 0.035], [0.33, yy, L / 2 + 0.035], 0.01);
   },
 
   oranye(b) {
-    addStripes(b, [{ y: 0.45, h: 0.04, color: 0x6b3d1e }, { y: 0.4, h: 0.02, color: 0xfff1c9 }]);
-    addRoofRack(b, 0x5a3a1a, 0.92);
+    const m = { mat: "paint" };
+    addPinstripe(b, 0xfff1c9, S0 - 0.02, 0.016);
+    addRoofRack(b, 0x6b4520, ROOF + 0.06);
+    const y = ROOF + 0.07;
     // karung beras
-    b.blob(0.16, 0xd8c79a, [-0.17, ROOF + 0.13, uz(0.56)], { scale: [1.25, 0.7, 1.6] });
-    b.blob(0.15, 0xcdb886, [0.17, ROOF + 0.13, uz(0.5)], { scale: [1.2, 0.7, 1.5], rot: [0, 0.4, 0] });
+    b.blob(0.16, 0xe2d2a6, [-0.16, y + 0.09, uz(0.42)], { ...m, scale: [1.2, 0.62, 1.55] });
+    b.blob(0.15, 0xd4c08e, [0.17, y + 0.09, uz(0.38)], { ...m, scale: [1.15, 0.62, 1.45], rot: [0, 0.35, 0] });
+    b.blob(0.14, 0xdcc99a, [0.02, y + 0.2, uz(0.44)], { ...m, scale: [1.2, 0.55, 1.4], rot: [0, -0.3, 0] });
+    // peti kayu + kardus
+    b.rbox(0.3, 0.17, 0.26, 0.012, 0xc9a06a, [-0.15, y + 0.085, uz(0.82)], m);
+    b.box(0.305, 0.03, 0.265, 0xa67f4c, [-0.15, y + 0.12, uz(0.82)], m);
     // keranjang sayur
-    b.cyl(0.17, 0.13, 0.16, 7, 0x8b5a2b, [0.16, ROOF + 0.14, uz(1.05)]);
-    b.blob(0.1, 0x3fae49, [0.12, ROOF + 0.23, uz(1.02)]);
-    b.blob(0.08, 0x6cc24a, [0.22, ROOF + 0.22, uz(1.1)]);
-    b.blob(0.05, 0xe53935, [0.2, ROOF + 0.25, uz(0.98)]);
-    // pisang setandan
-    for (let i = 0; i < 4; i++) b.box(0.05, 0.045, 0.24, 0xffd83a, [-0.24 + i * 0.055, ROOF + 0.1 + (i % 2) * 0.02, uz(1.06)], { rot: [0, 0.25 - i * 0.12, 0.2] });
-    b.box(0.05, 0.05, 0.06, 0x5b7d2a, [-0.16, ROOF + 0.13, uz(1.06) - 0.14]);
+    b.cyl(0.16, 0.12, 0.15, 10, 0x9a6632, [0.16, y + 0.075, uz(0.86)], m);
+    b.blob(0.1, 0x3fae49, [0.13, y + 0.16, uz(0.84)], m);
+    b.blob(0.08, 0x74c94e, [0.21, y + 0.15, uz(0.91)], m);
+    b.blob(0.05, 0xe53935, [0.2, y + 0.18, uz(0.8)], m);
+    // pisang setandan + semangka
+    for (let i = 0; i < 4; i++) b.rbox(0.05, 0.045, 0.22, 0.02, 0xffd83a, [-0.22 + i * 0.05, y + 0.03 + (i % 2) * 0.02, uz(1.16)], { ...m, rot: [0, 0.25 - i * 0.12, 0.2] });
+    b.blob(0.1, 0x2f8a3c, [0.15, y + 0.09, uz(1.17)], { ...m, scale: [1, 0.9, 1.25] });
     // tali pengikat
-    for (const u of [0.42, 0.66, 1.0]) b.box(0.74, 0.015, 0.02, 0x3a2412, [0, ROOF + 0.215 - (u > 0.9 ? 0.06 : 0), uz(u)]);
+    for (const u of [0.34, 0.5]) b.box(0.66, 0.012, 0.02, 0x4a2f16, [0, y + 0.262, uz(u)], m);
     // penahan lumpur
-    for (const u of [0.34, L - 0.38]) for (const side of [-1, 1]) b.box(0.12, 0.13, 0.015, C.black, [side * (W / 2 - 0.02), 0.1, uz(u) + 0.21]);
+    for (const u of [0.37, L - 0.37]) for (const s of [-1, 1]) b.box(0.12, 0.13, 0.015, C.black, [s * (HW - 0.03), 0.1, uz(u) + 0.21], m);
   },
 
   ungu(b) {
-    addStripes(b, [{ y: 0.46, h: 0.02, color: 0xd0d4dc }]);
+    addPinstripe(b, 0xff3bd4, S0 - 0.02, 0.016);
     // sound system di atap
-    b.box(0.62, 0.16, 0.56, 0x141414, [0, ROOF + 0.09, uz(0.7)]);
-    b.box(0.64, 0.015, 0.58, 0xff3bd4, [0, ROOF + 0.012, uz(0.7)], { glow: true });
-    for (const side of [-1, 1]) {
-      b.cyl(0.12, 0.09, 0.03, 10, 0x55585f, [side * 0.15, ROOF + 0.18, uz(0.7)]);
-      b.cyl(0.04, 0.04, 0.035, 8, 0x22242a, [side * 0.15, ROOF + 0.185, uz(0.7)]);
-      b.cyl(0.05, 0.05, 0.02, 8, 0x55585f, [side * 0.15, ROOF + 0.09, uz(0.7) + 0.29], { rot: [Math.PI / 2, 0, 0] });
-      b.box(0.012, 0.022, L - 0.3, 0xff3bd4, [side * (W / 2 + 0.01), 0.2, 0], { glow: true });
+    b.rbox(0.62, 0.17, 0.5, 0.03, 0x1b1c20, [0, ROOF + 0.095, uz(0.62)], { mat: "paint" });
+    b.box(0.66, 0.015, 0.54, 0xff3bd4, [0, ROOF + 0.02, uz(0.62)], { glow: true });
+    for (const s of [-1, 1]) {
+      b.cyl(0.125, 0.125, 0.02, 16, 0x8d929b, [s * 0.15, ROOF + 0.185, uz(0.62)]);
+      b.cyl(0.095, 0.095, 0.024, 16, 0x2b2d33, [s * 0.15, ROOF + 0.186, uz(0.62)], { mat: "paint" });
+      b.ball(0.045, 0x9aa0a8, [s * 0.15, ROOF + 0.185, uz(0.62)], { scale: [1, 0.5, 1] });
+      b.box(0.01, 0.024, L - 0.3, 0xff3bd4, [s * (HW + 0.004), 0.19, 0], { glow: true });
     }
-    b.box(0.012, 0.32, 0.012, 0x111111, [0.3, ROOF + 0.16, uz(1.3)]); // antena
-    b.box(W - 0.14, 0.03, 0.02, 0x3be7ff, [0, 0.83, uz(L - 0.44) - 0.01], { glow: true }); // lampu neon kaca depan
+    pipe(b, 0x111111, [0.3, ROOF, uz(1.2)], [0.3, ROOF + 0.34, uz(1.2)], 0.007); // antena
+    b.box(W - 0.2, 0.025, 0.02, 0x3be7ff, [0, ROOF - 0.035, uz(WS_TOP) - 0.012], { glow: true }); // lampu neon kaca depan
     addUnderglow(b, 0xff3bd4);
   },
 };
 
 const STYLE = {
-  biru: { bumper: C.chrome, rim: 0xc9ced6 },
-  hijau: { bumper: 0x2a2a2a, rim: 0xb8bcc4 },
-  merah: { bumper: C.chrome, rim: 0xeceff3, wheels: { tireR: 0.18, rimR: 0.13, width: 0.14 } },
-  kuning: { bumper: 0x2a2a2a, rim: 0xe8e8e8 },
-  oranye: { bumper: 0x2a2a2a, rim: 0xb8bcc4 },
-  ungu: { bumper: 0x1a1a1a, rim: 0x2b2b2b, glass: C.tint },
+  biru: { stripe: 0xffffff, bumper: C.chrome, rim: 0xd3d8df },
+  hijau: { stripe: 0xffd23f, bumper: 0x2a2c31, rim: 0xc4c9d1 },
+  merah: { stripe: 0xffd400, bumper: C.chrome, rim: 0xf0f3f6, wheels: { tireR: 0.19, rimR: 0.135, width: 0.14 } },
+  kuning: { stripe: 0xffffff, lower: 0x1f8a4c, bumper: 0x2a2c31, rim: 0xe8e8e8 },
+  oranye: { stripe: 0x7a4a22, bumper: 0x2a2c31, rim: 0xc4c9d1 },
+  ungu: { stripe: 0xd9c8ff, bumper: 0x1c1d21, rim: 0x34363c, glass: C.tint },
 };
+
+// Tinggi panah arah di atas atap, tepat di atas barang bawaan tiap jenis.
+const ARROW_Y = { biru: 0.22, hijau: 0.13, merah: 0.16, kuning: 0.36, oranye: 0.36, ungu: 0.25 };
 
 const cache = new Map();
 
 function buildParts(typeIndex) {
   if (cache.has(typeIndex)) return cache.get(typeIndex);
   const t = ANGKOT_TYPES[typeIndex];
-  const st = STYLE[t.id];
-  const b = new PartBuilder();
-  addBody(b, t.body);
-  addGlass(b, st.glass ?? C.glass, t.body);
+  const st = { body: t.body, glass: C.glass, ...STYLE[t.id] };
+  const b = new PartBuilder("gloss");
+  addBody(b, st);
   addWheels(b, { rim: st.rim, ...(st.wheels ?? {}) });
-  addFrontRear(b, st.bumper);
+  addFrontRear(b, st);
   BUILDERS[t.id](b, t);
   const parts = b.build();
   cache.set(typeIndex, parts);
@@ -260,7 +339,7 @@ function buildParts(typeIndex) {
 const signCache = new Map();
 function signMaterial(code) {
   if (!signCache.has(code)) {
-    const tex = textTexture(code, { width: 256, height: 64, bg: "#f4f4f4", color: "#1d4fa0", font: "900 44px sans-serif" });
+    const tex = textTexture(code, { width: 256, height: 64, bg: "#f6f6f6", color: "#1d4fa0", font: '800 50px "Baloo 2", sans-serif' });
     signCache.set(code, new THREE.MeshBasicMaterial({ map: tex }));
   }
   return signCache.get(code);
@@ -271,17 +350,20 @@ export function createAngkot(typeIndex) {
   const t = ANGKOT_TYPES[typeIndex];
   const root = new THREE.Group();
   const body = meshFromParts(buildParts(typeIndex));
+  // Kaca menyatu dengan badan, jadi tidak perlu ikut membuat bayangan.
+  for (const mesh of body.children) if (mesh.material === MATERIALS.glass) mesh.castShadow = false;
   root.add(body);
 
   if (t.id === "biru") {
     const mat = signMaterial(t.code);
-    const front = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.12), mat);
-    front.position.set(0, ROOF + 0.12, uz(L - 0.62) - 0.066);
+    const z = uz(L - 0.68);
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.11), mat);
+    front.position.set(0, ROOF + 0.1, z - 0.077);
     front.rotation.y = Math.PI;
     const back = new THREE.Mesh(front.geometry, mat);
-    back.position.set(0, ROOF + 0.12, uz(L - 0.62) + 0.066);
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.12), mat);
-    top.position.set(0, ROOF + 0.192, uz(L - 0.62));
+    back.position.set(0, ROOF + 0.1, z + 0.077);
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.1), mat);
+    top.position.set(0, ROOF + 0.187, z);
     top.rotation.x = -Math.PI / 2;
     body.add(front, back, top);
   }
@@ -292,32 +374,40 @@ export function createAngkot(typeIndex) {
 }
 
 // Panah arah hadap di atas atap (hanya saat angkot masih di parkiran).
-const arrowGeo = (() => {
+// Panah timbul berwarna putih dengan tepi gelap supaya terbaca di semua warna.
+const arrowShape = (() => {
   const sh = new THREE.Shape();
-  sh.moveTo(0, 0.3);
-  sh.lineTo(-0.22, 0.06);
-  sh.lineTo(-0.09, 0.06);
-  sh.lineTo(-0.09, -0.2);
-  sh.lineTo(0.09, -0.2);
-  sh.lineTo(0.09, 0.06);
-  sh.lineTo(0.22, 0.06);
+  sh.moveTo(0, 0.34);
+  sh.lineTo(-0.29, 0.04);
+  sh.lineTo(-0.125, 0.04);
+  sh.lineTo(-0.125, -0.3);
+  sh.lineTo(0.125, -0.3);
+  sh.lineTo(0.125, 0.04);
+  sh.lineTo(0.29, 0.04);
   sh.closePath();
-  const g = new THREE.ShapeGeometry(sh);
+  return sh;
+})();
+const arrowGeo = (() => {
+  const g = new THREE.ExtrudeGeometry(arrowShape, { depth: 0.035, bevelEnabled: true, bevelThickness: 0.018, bevelSize: 0.018, bevelSegments: 2 });
   g.rotateX(-Math.PI / 2); // berbaring menghadap atas, ujung panah ke -Z (depan)
   return g;
 })();
-const arrowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, depthTest: false });
-const arrowEdgeMat = new THREE.MeshBasicMaterial({ color: 0x1d3557, transparent: true, opacity: 0.55, depthTest: false });
-export function createDirectionArrow() {
+const arrowEdgeGeo = (() => {
+  const g = new THREE.ShapeGeometry(arrowShape);
+  g.rotateX(-Math.PI / 2);
+  return g;
+})();
+const arrowMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x3a3a3a });
+const arrowEdgeMat = new THREE.MeshBasicMaterial({ color: 0x10202e, transparent: true, opacity: 0.4, depthWrite: false });
+export function createDirectionArrow(typeIndex = 0) {
   const g = new THREE.Group();
-  const edge = new THREE.Mesh(arrowGeo, arrowEdgeMat);
-  edge.scale.setScalar(1.25);
-  edge.renderOrder = 10;
+  const edge = new THREE.Mesh(arrowEdgeGeo, arrowEdgeMat);
+  edge.scale.set(1.26, 1, 1.2);
+  edge.position.set(0, -0.02, 0.012);
+  edge.renderOrder = 2;
   const a = new THREE.Mesh(arrowGeo, arrowMat);
-  a.position.y = 0.001;
-  a.renderOrder = 11;
   g.add(edge, a);
-  g.position.set(0, 1.32, -0.15);
+  g.position.set(0, ROOF + ARROW_Y[ANGKOT_TYPES[typeIndex].id], -0.06);
   return g;
 }
 
