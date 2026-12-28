@@ -8,8 +8,10 @@
 //   glass : kaca gelap yang sangat mengilap
 //   pane  : kaca tembus pandang (atap kanopi terminal)
 //   glow  : lampu, tidak terpengaruh cahaya
+//   car   : gabungan cat, kaca, doff, dan lampu dalam SATU material, supaya
+//           satu angkot hanya satu draw call (lihat build({ car: true })).
 import * as THREE from "three";
-import { mergeGeometries } from "three/addons/BufferGeometryUtils.js";
+import { mergeGeometries, mergeVertices } from "three/addons/BufferGeometryUtils.js";
 
 export const MATERIALS = {
   paint: new THREE.MeshLambertMaterial({ vertexColors: true }),
@@ -17,7 +19,38 @@ export const MATERIALS = {
   glass: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.05, metalness: 0.0, envMapIntensity: 1.25 }),
   pane: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.08, metalness: 0.0, envMapIntensity: 0.9, transparent: true, opacity: 0.68, depthWrite: false }),
   glow: new THREE.MeshBasicMaterial({ vertexColors: true }),
+  car: createCarMaterial(),
 };
+
+// Sifat permukaan tiap bagian mobil: [kekasaran, kuat pantulan, menyala].
+const SURFACES = { paint: [1, 0, 0], gloss: [0.32, 0.5, 0], glass: [0.05, 1.25, 0], glow: [1, 0, 1] };
+
+// Material standar yang membaca sifat permukaan dari atribut per-vertex.
+function createCarMaterial() {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, shadowSide: THREE.DoubleSide });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec3 surf;\nvarying vec3 vSurf;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSurf = surf;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vSurf;")
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = vSurf.x;")
+      // kuat pantulan per bagian: skala sumbangan environment map saja
+      .replace("#include <lights_fragment_maps>", "vec3 baseIrradiance = irradiance;\n#include <lights_fragment_maps>\nirradiance = mix(baseIrradiance, irradiance, vSurf.y);\n#ifdef USE_ENVMAP\nradiance *= vSurf.y;\n#endif")
+      .replace("#include <opaque_fragment>", "if (vSurf.z > 0.5) outgoingLight = diffuseColor.rgb;\n#include <opaque_fragment>");
+  };
+  mat.customProgramCacheKey = () => "ngetem-car";
+  return mat;
+}
+
+// Gabungkan vertex yang identik (diindeks) supaya GPU menghitung lebih sedikit.
+function weld(list) {
+  const merged = mergeGeometries(list, false);
+  list.forEach((g) => g.dispose());
+  const out = mergeVertices(merged);
+  merged.dispose();
+  return out;
+}
 
 const tmpColor = new THREE.Color();
 const tmpMatrix = new THREE.Matrix4();
@@ -251,12 +284,22 @@ export class PartBuilder {
     return this.raw(pos, nor, color, opts);
   }
 
-  build() {
-    const out = {};
-    for (const [key, list] of Object.entries(this.groups)) {
-      out[key] = list.length ? mergeGeometries(list, false) : null;
-      list.forEach((g) => g.dispose());
+  build({ car = false } = {}) {
+    if (car) {
+      const all = [];
+      for (const [key, list] of Object.entries(this.groups)) {
+        const surface = SURFACES[key];
+        for (const geo of list) {
+          const data = new Float32Array(geo.attributes.position.count * 3);
+          for (let i = 0; i < data.length; i += 3) data.set(surface, i);
+          geo.setAttribute("surf", new THREE.BufferAttribute(data, 3));
+          all.push(geo);
+        }
+      }
+      return { car: weld(all) };
     }
+    const out = {};
+    for (const [key, list] of Object.entries(this.groups)) out[key] = list.length ? weld(list) : null;
     return out;
   }
 }
@@ -264,7 +307,7 @@ export class PartBuilder {
 // Mesh dari hasil PartBuilder.build(); geometry dibagi (shared), jangan di-dispose per instance.
 export function meshFromParts(parts, { castShadow = true, receiveShadow = false } = {}) {
   const group = new THREE.Group();
-  for (const key of ["paint", "gloss", "glass"]) {
+  for (const key of ["car", "paint", "gloss", "glass"]) {
     if (!parts[key]) continue;
     const m = new THREE.Mesh(parts[key], MATERIALS[key]);
     m.castShadow = castShadow;

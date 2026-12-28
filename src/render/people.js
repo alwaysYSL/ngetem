@@ -5,7 +5,7 @@
 // tidak tertukar dengan warna angkot.
 // NPC (pedagang, pejalan kaki): memakai baju berwarna pucat.
 import * as THREE from "three";
-import { PartBuilder, meshFromParts, shade } from "./kit.js";
+import { MATERIALS, PartBuilder, meshFromParts, shade } from "./kit.js";
 import { ANGKOT_TYPES } from "../game/types.js";
 
 const SKINS = [0xf3c99a, 0xe0a877, 0xc48a5a];
@@ -13,13 +13,13 @@ const PANTS = [0x2d3446, 0x3d3d44, 0x6b5b4b, 0x4a5a70];
 const HIJAB = [0xf4eee2, 0x2b2b30, 0xd3b08c];
 const HAIRS = [0x1c1714, 0x2a1d16, 0x1c1714, 0x8f8f92];
 const HATS = [0xf6f3ea, 0x2b2b30, 0xe9dcc0];
-const NPC_SHIRTS = [0xf2efe6, 0xa9c0d1, 0xdcc09a, 0x8795a3, 0xeacdc6, 0x9db59e, 0xcfc9ba, 0x66758a];
+const NPC_SHIRTS = [0xf2efe6, 0xa9c0d1, 0xdcc09a, 0x9db59e];
 export const VARIANT_COUNT = 7;
 
 const cache = new Map();
 
 function buildParts(shirt, variant, seed) {
-  const key = `${shirt}:${variant}:${seed % 12}`;
+  const key = `${shirt}:${variant}:${seed}`;
   if (cache.has(key)) return cache.get(key);
   const skin = SKINS[seed % 3];
   const pants = PANTS[(seed >> 1) % 4];
@@ -45,17 +45,17 @@ function buildParts(shirt, variant, seed) {
   }
   // kepala
   const HY = 0.64;
-  b.ball(0.12, skin, [0, HY, 0], { ws: 11, hs: 8 });
+  b.ball(0.12, skin, [0, HY, 0], { ws: 10, hs: 7 });
   for (const s of [-1, 1]) b.ball(0.016, 0x241c18, [s * 0.045, HY - 0.005, -0.11], { ws: 5, hs: 3 });
 
   if (hijab) {
     const hj = HIJAB[seed % 3];
-    b.ball(0.136, hj, [0, HY + 0.01, 0.018], { ws: 11, hs: 8 });
+    b.ball(0.136, hj, [0, HY + 0.01, 0.018], { ws: 10, hs: 7 });
     b.cyl(0.1, 0.175, 0.14, 9, hj, [0, HY - 0.115, 0.01]);
     b.ball(0.094, skin, [0, HY - 0.008, -0.082], { ws: 9, hs: 6, scale: [0.92, 1, 0.5] }); // wajah
     for (const s of [-1, 1]) b.ball(0.015, 0x241c18, [s * 0.04, HY - 0.005, -0.127], { ws: 5, hs: 3 });
   } else {
-    b.ball(0.128, hair, [0, HY + 0.03, 0.024], { ws: 11, hs: 8, scale: [1, 0.8, 1] });
+    b.ball(0.128, hair, [0, HY + 0.03, 0.024], { ws: 10, hs: 7, scale: [1, 0.8, 1] });
   }
 
   if (variant === 0) {
@@ -84,24 +84,72 @@ function buildParts(shirt, variant, seed) {
     b.rbox(0.07, 0.09, 0.05, 0.02, 0x7a5a3c, [-0.19, 0.24, 0.03]); // tas selempang
   }
 
+  // bayangan kontak dipanggang ke model, jadi orang tidak perlu peta bayangan
+  b.add(new THREE.CircleGeometry(0.17, 10).rotateX(-Math.PI / 2), 0xa2957e, { pos: [0.04, 0.004, 0.01] });
+
   const parts = b.build();
   cache.set(key, parts);
   return parts;
 }
 
-function createPerson(shirt, seed) {
-  const variant = seed % VARIANT_COUNT;
+const specOf = (shirt, seed) => ({ shirt, variant: seed % VARIANT_COUNT, look: [1, 6][Math.floor(seed / VARIANT_COUNT) % 2] });
+
+export const passengerSpec = (typeIndex, seed) => specOf(ANGKOT_TYPES[typeIndex].body, seed);
+export const npcSpec = (seed) => specOf(NPC_SHIRTS[seed % NPC_SHIRTS.length], seed);
+
+// Satu orang sebagai mesh sendiri (untuk halaman pratinjau).
+function createPerson({ shirt, variant, look }) {
   const root = new THREE.Group();
-  const body = meshFromParts(buildParts(shirt, variant, Math.floor(seed / VARIANT_COUNT)));
+  const body = meshFromParts(buildParts(shirt, variant, look), { castShadow: false });
   root.add(body);
   root.userData.body = body;
   return root;
 }
 
-export function createPassenger(typeIndex, seed) {
-  return createPerson(ANGKOT_TYPES[typeIndex].body, seed);
-}
+export const createPassenger = (typeIndex, seed) => createPerson(passengerSpec(typeIndex, seed));
+export const createNpc = (seed) => createPerson(npcSpec(seed));
 
-export function createNpc(seed) {
-  return createPerson(NPC_SHIRTS[seed % NPC_SHIRTS.length], seed);
+// Semua orang di layar dalam SATU BatchedMesh (satu draw call). Game tetap
+// menggerakkan objek biasa; sync() menyalin posisinya ke batch tiap frame.
+export class Crowd {
+  constructor({ maxPeople = 160, maxModels = (ANGKOT_TYPES.length + NPC_SHIRTS.length) * VARIANT_COUNT * 2 } = {}) {
+    this.mesh = new THREE.BatchedMesh(maxPeople, maxModels * 1600, maxModels * 3600, MATERIALS.paint);
+    this.mesh.frustumCulled = false;
+    this.mesh.perObjectFrustumCulled = false;
+    this.mesh.sortObjects = false;
+    this.mesh.receiveShadow = true;
+    this.models = new Map();
+    this.people = new Set();
+  }
+
+  add(spec) {
+    const key = `${spec.shirt}:${spec.variant}:${spec.look}`;
+    let model = this.models.get(key);
+    if (model === undefined) {
+      model = this.mesh.addGeometry(buildParts(spec.shirt, spec.variant, spec.look).paint);
+      this.models.set(key, model);
+    }
+    const root = new THREE.Object3D();
+    const body = new THREE.Object3D();
+    root.add(body);
+    root.userData.body = body;
+    root.userData.instance = this.mesh.addInstance(model);
+    this.people.add(root);
+    return root;
+  }
+
+  remove(root) {
+    if (this.people.delete(root)) this.mesh.deleteInstance(root.userData.instance);
+  }
+
+  clear() {
+    for (const p of this.people) this.remove(p);
+  }
+
+  sync() {
+    for (const p of this.people) {
+      p.updateMatrixWorld(true);
+      this.mesh.setMatrixAt(p.userData.instance, p.userData.body.matrixWorld);
+    }
+  }
 }

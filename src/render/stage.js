@@ -7,6 +7,9 @@ export function setupRenderer(renderer) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // Peta bayangan hanya dihitung ulang kalau diminta (needsUpdate).
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
 }
 
 // Matahari sore yang hangat + cahaya langit. Mengembalikan lampu matahari.
@@ -14,7 +17,7 @@ export function makeLights(scene) {
   scene.add(new THREE.HemisphereLight(0xffffff, 0xb9a98a, 1.5));
   const sun = new THREE.DirectionalLight(0xfff1d6, 1.9);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1536, 1536);
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.025;
   sun.shadow.radius = 2.5;
@@ -56,6 +59,7 @@ export function applyEnvironment(renderer) {
   envTexture = pmrem.fromScene(env, 0.03).texture;
   pmrem.dispose();
   geo.dispose();
+  MATERIALS.car.envMap = envTexture;
   MATERIALS.gloss.envMap = envTexture;
   MATERIALS.glass.envMap = envTexture;
   MATERIALS.pane.envMap = envTexture;

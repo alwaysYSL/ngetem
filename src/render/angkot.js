@@ -7,7 +7,8 @@
 // Ukuran: panjang 1.86, lebar 0.86 (1 unit = 1 kotak parkir).
 // Arah depan = -Z, kiri mobil = -X.
 import * as THREE from "three";
-import { MATERIALS, PartBuilder, meshFromParts, shade, tint } from "./kit.js";
+import { mergeGeometries } from "three/addons/BufferGeometryUtils.js";
+import { PartBuilder, meshFromParts, shade, tint } from "./kit.js";
 import { ANGKOT_TYPES } from "../game/types.js";
 import { textTexture } from "./textures.js";
 
@@ -331,18 +332,23 @@ function buildParts(typeIndex) {
   addWheels(b, { rim: st.rim, ...(st.wheels ?? {}) });
   addFrontRear(b, st);
   BUILDERS[t.id](b, t);
-  const parts = b.build();
+  const parts = b.build({ car: true });
   cache.set(typeIndex, parts);
   return parts;
 }
 
-const signCache = new Map();
-function signMaterial(code) {
-  if (!signCache.has(code)) {
+// Tulisan trayek Si Biru (depan, belakang, atas) digabung jadi satu mesh.
+let sign = null;
+function signMesh(code) {
+  if (!sign) {
+    const z = uz(L - 0.68);
+    const front = new THREE.PlaneGeometry(0.5, 0.11).rotateY(Math.PI).translate(0, ROOF + 0.1, z - 0.077);
+    const back = new THREE.PlaneGeometry(0.5, 0.11).translate(0, ROOF + 0.1, z + 0.077);
+    const top = new THREE.PlaneGeometry(0.5, 0.1).rotateX(-Math.PI / 2).translate(0, ROOF + 0.187, z);
     const tex = textTexture(code, { width: 256, height: 64, bg: "#f6f6f6", color: "#1d4fa0", font: '800 50px "Baloo 2", sans-serif' });
-    signCache.set(code, new THREE.MeshBasicMaterial({ map: tex }));
+    sign = { geometry: mergeGeometries([front, back, top]), material: new THREE.MeshBasicMaterial({ map: tex }) };
   }
-  return signCache.get(code);
+  return new THREE.Mesh(sign.geometry, sign.material);
 }
 
 // Angkot siap pakai. Struktur: root (posisi/arah) > body (untuk animasi goyang).
@@ -350,24 +356,8 @@ export function createAngkot(typeIndex) {
   const t = ANGKOT_TYPES[typeIndex];
   const root = new THREE.Group();
   const body = meshFromParts(buildParts(typeIndex));
-  // Kaca menyatu dengan badan, jadi tidak perlu ikut membuat bayangan.
-  for (const mesh of body.children) if (mesh.material === MATERIALS.glass) mesh.castShadow = false;
   root.add(body);
-
-  if (t.id === "biru") {
-    const mat = signMaterial(t.code);
-    const z = uz(L - 0.68);
-    const front = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.11), mat);
-    front.position.set(0, ROOF + 0.1, z - 0.077);
-    front.rotation.y = Math.PI;
-    const back = new THREE.Mesh(front.geometry, mat);
-    back.position.set(0, ROOF + 0.1, z + 0.077);
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.1), mat);
-    top.position.set(0, ROOF + 0.187, z);
-    top.rotation.x = -Math.PI / 2;
-    body.add(front, back, top);
-  }
-
+  if (t.id === "biru") body.add(signMesh(t.code));
   root.userData.body = body;
   root.userData.typeIndex = typeIndex;
   return root;
@@ -387,28 +377,32 @@ const arrowShape = (() => {
   sh.closePath();
   return sh;
 })();
+// Tepi gelap dan badan panah digabung; terang-gelapnya dipanggang ke warna
+// vertex, jadi tiap panah hanya satu draw call tanpa hitungan cahaya.
 const arrowGeo = (() => {
-  const g = new THREE.ExtrudeGeometry(arrowShape, { depth: 0.035, bevelEnabled: true, bevelThickness: 0.018, bevelSize: 0.018, bevelSegments: 2 });
-  g.rotateX(-Math.PI / 2); // berbaring menghadap atas, ujung panah ke -Z (depan)
-  return g;
+  const paint = (geo, colorOf) => {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    g.deleteAttribute("uv");
+    const n = g.attributes.normal;
+    const colors = new Float32Array(n.count * 3);
+    const c = new THREE.Color();
+    for (let i = 0; i < n.count; i++) c.set(colorOf(n.getY(i))).toArray(colors, i * 3);
+    g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    return g;
+  };
+  const head = new THREE.ExtrudeGeometry(arrowShape, { depth: 0.035, bevelEnabled: true, bevelThickness: 0.018, bevelSize: 0.018, bevelSegments: 1 });
+  head.rotateX(-Math.PI / 2); // berbaring menghadap atas, ujung panah ke -Z (depan)
+  const edge = new THREE.ShapeGeometry(arrowShape);
+  edge.rotateX(-Math.PI / 2);
+  edge.scale(1.24, 1, 1.18);
+  edge.translate(0, -0.015, 0.01);
+  return mergeGeometries([paint(head, (ny) => (ny > 0.9 ? 0xffffff : 0xc9d2dd)), paint(edge, () => 0x22384c)]);
 })();
-const arrowEdgeGeo = (() => {
-  const g = new THREE.ShapeGeometry(arrowShape);
-  g.rotateX(-Math.PI / 2);
-  return g;
-})();
-const arrowMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x3a3a3a });
-const arrowEdgeMat = new THREE.MeshBasicMaterial({ color: 0x10202e, transparent: true, opacity: 0.4, depthWrite: false });
+const arrowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
 export function createDirectionArrow(typeIndex = 0) {
-  const g = new THREE.Group();
-  const edge = new THREE.Mesh(arrowEdgeGeo, arrowEdgeMat);
-  edge.scale.set(1.26, 1, 1.2);
-  edge.position.set(0, -0.02, 0.012);
-  edge.renderOrder = 2;
   const a = new THREE.Mesh(arrowGeo, arrowMat);
-  g.add(edge, a);
-  g.position.set(0, ROOF + ARROW_Y[ANGKOT_TYPES[typeIndex].id], -0.06);
-  return g;
+  a.position.set(0, ROOF + ARROW_Y[ANGKOT_TYPES[typeIndex].id], -0.06);
+  return a;
 }
 
 // Proxy tak terlihat yang lebih besar dari angkot, supaya mudah diketuk di HP.
@@ -416,5 +410,6 @@ const hitMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0,
 export function createHitProxy(lengthCells) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(0.98, 1.1, lengthCells - 0.02), hitMaterial);
   m.position.y = 0.5;
+  m.visible = false; // raycaster tetap mengenainya, tanpa draw call
   return m;
 }

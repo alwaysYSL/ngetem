@@ -95,11 +95,13 @@ export function createLayout(cols, rows) {
     return { x, z: L.queueRowsZ[Math.min(row, 1)], facing: row === 0 ? 1 : -1 };
   };
 
+  // Area yang wajib terlihat kamera (dekorasi di luarnya boleh terpotong).
+  const viewHalfW = Math.max(halfW + RING + 0.6, L.slotsHalfSpan + 0.4);
   L.bounds = () => ({
-    minX: -L.worldHalfW,
-    maxX: L.worldHalfW,
-    minZ: L.terminalZ - 0.9,
-    maxZ: L.ringBottom + 1.5,
+    minX: -viewHalfW,
+    maxX: viewHalfW,
+    minZ: L.terminalZ - 0.4, // bingkai kamera sama dengan versi awal
+    maxZ: L.ringBottom + 0.6,
   });
 
   return L;
